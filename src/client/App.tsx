@@ -1,0 +1,884 @@
+import "./App.css";
+
+import jsPDF from "jspdf";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+type Role = "user" | "model";
+
+type Message = {
+  id: string;
+  role: Role;
+  text: string;
+};
+
+type ReadyResponse = {
+  canChat: boolean;
+};
+
+type ChatThread = {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: Message[];
+};
+
+type LegacySavedSession = {
+  id: string;
+  title: string;
+  savedAt: string;
+  messages: Message[];
+};
+
+const WELCOME_TEXT =
+  "Hi — I’m Meta Coach. What are you working on or thinking through today?";
+
+const CHATS_STORAGE_KEY = "meta-coach-recent-chats-v1";
+const ACTIVE_CHAT_KEY = "meta-coach-active-chat-v1";
+const LEGACY_SESSIONS_KEY = "meta-coach-sessions-v1";
+
+function id() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function newWelcomeMessages(): Message[] {
+  return [{ id: id(), role: "model", text: WELCOME_TEXT }];
+}
+
+function chatTitleFromMessages(messages: Message[]): string {
+  const first = messages.find((m) => m.role === "user");
+  if (!first) return "New chat";
+  const line = first.text.replace(/\s+/g, " ").trim();
+  if (!line) return "New chat";
+  return line.length > 60 ? `${line.slice(0, 57)}…` : line;
+}
+
+function parseChatThreads(raw: string): ChatThread[] | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    const valid = parsed.filter(
+      (t): t is ChatThread =>
+        typeof t === "object" &&
+        t !== null &&
+        typeof (t as ChatThread).id === "string" &&
+        Array.isArray((t as ChatThread).messages),
+    );
+    return valid.length ? valid : null;
+  } catch {
+    return null;
+  }
+}
+
+function migrateLegacySessions(): ChatThread[] | null {
+  const raw = localStorage.getItem(LEGACY_SESSIONS_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as LegacySavedSession[];
+    if (!Array.isArray(parsed)) return null;
+    const threads: ChatThread[] = parsed
+      .filter((s) => Array.isArray(s.messages))
+      .map((s) => ({
+        id: s.id,
+        title: s.title || "Chat",
+        updatedAt: s.savedAt || new Date().toISOString(),
+        messages: s.messages,
+      }));
+    return threads.length ? threads : null;
+  } catch {
+    return null;
+  }
+}
+
+let initialChatsCache: { threads: ChatThread[]; activeChatId: string } | null =
+  null;
+
+function loadInitialChatsState(): { threads: ChatThread[]; activeChatId: string } {
+  if (initialChatsCache) return initialChatsCache;
+
+  const welcome = newWelcomeMessages();
+  const now = new Date().toISOString();
+
+  try {
+    const raw = localStorage.getItem(CHATS_STORAGE_KEY);
+    if (raw) {
+      const threads = parseChatThreads(raw);
+      if (threads?.length) {
+        const storedActive = localStorage.getItem(ACTIVE_CHAT_KEY);
+        const active =
+          storedActive && threads.some((t) => t.id === storedActive)
+            ? storedActive
+            : threads[0]!.id;
+        initialChatsCache = { threads, activeChatId: active };
+        return initialChatsCache;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const migrated = migrateLegacySessions();
+  if (migrated?.length) {
+    localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(migrated));
+    initialChatsCache = {
+      threads: migrated,
+      activeChatId: migrated[0]!.id,
+    };
+    return initialChatsCache;
+  }
+
+  const tid = id();
+  initialChatsCache = {
+    threads: [
+      {
+        id: tid,
+        title: "New chat",
+        updatedAt: now,
+        messages: welcome,
+      },
+    ],
+    activeChatId: tid,
+  };
+  return initialChatsCache;
+}
+
+function cleanCoachText(text: string): string {
+  return text
+    .replace(/\*\*/g, "")
+    .replace(/(?<=\s)\*(?=\S)|(?<=\S)\*(?=\s)/g, "")
+    .trim();
+}
+
+function getSpeechRecognitionCtor(): (new () => SpeechRecognition) | null {
+  const w = window as unknown as {
+    SpeechRecognition?: new () => SpeechRecognition;
+    webkitSpeechRecognition?: new () => SpeechRecognition;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+function MicIcon() {
+  return (
+    <svg
+      className="composer-mic-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden
+    >
+      <path
+        d="M12 14a3 3 0 0 0 3-3V5a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Z"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M19 10v1a7 7 0 0 1-14 0v-1M12 19v3M8 22h8"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg
+      className="sidebar-search-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden
+    >
+      <path
+        d="M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z"
+        stroke="currentColor"
+        strokeWidth="1.75"
+      />
+      <path
+        d="m16 16 3.5 3.5"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function DeleteIcon() {
+  return (
+    <svg
+      className="sidebar-delete-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden
+    >
+      <path
+        d="M9 7h6m-7 3v7m4-7v7m4-7v7M6 7h12m-1 0-.7 11.1a2 2 0 0 1-2 1.9H9.7a2 2 0 0 1-2-1.9L7 7m2-2h6a1 1 0 0 1 1 1v1H8V6a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export default function App() {
+  const [boot] = useState(loadInitialChatsState);
+  const [threads, setThreads] = useState<ChatThread[]>(boot.threads);
+  const [activeChatId, setActiveChatId] = useState(boot.activeChatId);
+  const [chatSearch, setChatSearch] = useState("");
+  const [input, setInput] = useState("");
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [ready, setReady] = useState<ReadyResponse | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const dictationBaseRef = useRef("");
+  const [listening, setListening] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [speechCaps, setSpeechCaps] = useState({ stt: false, tts: false });
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const starterPrompts = [
+    "Help me decide between two options",
+    "Break this big goal into weekly steps",
+    "Challenge my assumptions on this plan",
+  ];
+
+  const activeThread = threads.find((t) => t.id === activeChatId);
+  const messages = activeThread?.messages ?? [];
+  const lastUserMessageId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]!.role === "user") return messages[i]!.id;
+    }
+    return null;
+  }, [messages]);
+
+  const sortedThreads = useMemo(
+    () =>
+      [...threads].sort(
+        (a, b) =>
+          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+      ),
+    [threads],
+  );
+  const filteredThreads = useMemo(() => {
+    const query = chatSearch.trim().toLowerCase();
+    if (!query) return sortedThreads;
+    return sortedThreads.filter((t) => {
+      if (t.title.toLowerCase().includes(query)) return true;
+      return t.messages.some((m) => m.text.toLowerCase().includes(query));
+    });
+  }, [chatSearch, sortedThreads]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(threads));
+      localStorage.setItem(ACTIVE_CHAT_KEY, activeChatId);
+    } catch {
+      /* ignore */
+    }
+  }, [threads, activeChatId]);
+
+  const loadReady = useCallback(async () => {
+    try {
+      const res = await fetch("/api/ready");
+      const data = (await res.json()) as ReadyResponse;
+      setReady(data);
+    } catch {
+      setReady(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadReady();
+  }, [loadReady]);
+
+  useEffect(() => {
+    setSpeechCaps({
+      stt: getSpeechRecognitionCtor() !== null,
+      tts: typeof window.speechSynthesis !== "undefined",
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.abort();
+      } catch {
+        /* ignore */
+      }
+      window.speechSynthesis?.cancel();
+    };
+  }, []);
+
+  const stopListening = useCallback(() => {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      /* ignore */
+    }
+    recognitionRef.current = null;
+    setListening(false);
+  }, []);
+
+  const toggleListening = useCallback(() => {
+    if (listening) {
+      stopListening();
+      return;
+    }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setNote("Voice typing is not available in this browser.");
+      return;
+    }
+    dictationBaseRef.current = input;
+    const r = new Ctor();
+    recognitionRef.current = r;
+    r.lang = navigator.language || "en-US";
+    r.continuous = true;
+    r.interimResults = true;
+    let accumulated = "";
+    r.onresult = (event: SpeechRecognitionEvent) => {
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const piece = event.results[i]![0]!.transcript;
+        if (event.results[i]!.isFinal) accumulated += piece;
+        else interim += piece;
+      }
+      setInput(dictationBaseRef.current + accumulated + interim);
+    };
+    r.onerror = (event: SpeechRecognitionErrorEvent) => {
+      if (
+        event.error === "not-allowed" ||
+        event.error === "service-not-allowed"
+      ) {
+        setError(
+          "Microphone access was blocked. Allow the mic for this site in your browser settings.",
+        );
+      }
+      recognitionRef.current = null;
+      setListening(false);
+    };
+    r.onend = () => {
+      recognitionRef.current = null;
+      setListening(false);
+    };
+    try {
+      r.start();
+      setListening(true);
+    } catch {
+      recognitionRef.current = null;
+      setNote("Could not start the microphone.");
+    }
+  }, [input, listening, stopListening]);
+
+  const speakMessage = useCallback((messageId: string, text: string) => {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    const plain = cleanCoachText(text);
+    if (!plain) return;
+    if (speakingId === messageId) {
+      synth.cancel();
+      setSpeakingId(null);
+      return;
+    }
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(plain);
+    u.lang = navigator.language || "en-US";
+    u.onend = () =>
+      setSpeakingId((cur) => (cur === messageId ? null : cur));
+    u.onerror = () =>
+      setSpeakingId((cur) => (cur === messageId ? null : cur));
+    synth.speak(u);
+    setSpeakingId(messageId);
+  }, [speakingId]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
+
+  const selectChat = useCallback(
+    (chatId: string) => {
+      if (chatId === activeChatId) return;
+      try {
+        recognitionRef.current?.abort();
+      } catch {
+        /* ignore */
+      }
+      recognitionRef.current = null;
+      setListening(false);
+      window.speechSynthesis?.cancel();
+      setSpeakingId(null);
+      setActiveChatId(chatId);
+      setInput("");
+      setEditingMessageId(null);
+      setNote(null);
+      setError(null);
+    },
+    [activeChatId],
+  );
+
+  const clearAllChats = useCallback(() => {
+    const welcome = newWelcomeMessages();
+    const tid = id();
+    const now = new Date().toISOString();
+    setThreads([
+      { id: tid, title: "New chat", updatedAt: now, messages: welcome },
+    ]);
+    setActiveChatId(tid);
+    setInput("");
+    setEditingMessageId(null);
+    setError(null);
+    setNote("All chats cleared.");
+  }, []);
+
+  const deleteChat = useCallback(
+    (chatId: string) => {
+      if (threads.length <= 1) return;
+      if (chatId === activeChatId) {
+        try {
+          recognitionRef.current?.abort();
+        } catch {
+          /* ignore */
+        }
+        recognitionRef.current = null;
+        setListening(false);
+        window.speechSynthesis?.cancel();
+        setSpeakingId(null);
+        setInput("");
+        setEditingMessageId(null);
+      }
+      const remaining = sortedThreads.filter((t) => t.id !== chatId);
+      setThreads((prev) => prev.filter((t) => t.id !== chatId));
+      if (chatId === activeChatId && remaining.length > 0) {
+        setActiveChatId(remaining[0]!.id);
+      }
+      setError(null);
+      setNote("Chat deleted.");
+    },
+    [activeChatId, sortedThreads, threads.length],
+  );
+
+  const exportPdf = useCallback(() => {
+    const doc = new jsPDF({ unit: "pt", format: "a4" });
+    const margin = 40;
+    const width = doc.internal.pageSize.getWidth() - margin * 2;
+    let y = margin;
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(16);
+    doc.text("Meta Coach Session", margin, y);
+    y += 24;
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    doc.text(new Date().toLocaleString(), margin, y);
+    y += 22;
+
+    for (const m of messages) {
+      const speaker = m.role === "user" ? "You" : "Meta Coach";
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(11);
+      if (y > doc.internal.pageSize.getHeight() - margin) {
+        doc.addPage();
+        y = margin;
+      }
+      doc.text(`${speaker}:`, margin, y);
+      y += 14;
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(11);
+      const lines = doc.splitTextToSize(cleanCoachText(m.text), width);
+      for (const line of lines) {
+        if (y > doc.internal.pageSize.getHeight() - margin) {
+          doc.addPage();
+          y = margin;
+        }
+        doc.text(line, margin, y);
+        y += 14;
+      }
+      y += 8;
+    }
+
+    doc.save(`meta-coach-session-${Date.now()}.pdf`);
+    setNote("PDF exported.");
+  }, [messages]);
+
+  const newChat = useCallback(() => {
+    try {
+      recognitionRef.current?.abort();
+    } catch {
+      /* ignore */
+    }
+    recognitionRef.current = null;
+    setListening(false);
+    window.speechSynthesis?.cancel();
+    setSpeakingId(null);
+    const newId = id();
+    const now = new Date().toISOString();
+    setThreads((prev) =>
+      [
+        {
+          id: newId,
+          title: "New chat",
+          updatedAt: now,
+          messages: newWelcomeMessages(),
+        },
+        ...prev,
+      ].slice(0, 50),
+    );
+    setActiveChatId(newId);
+    setInput("");
+    setEditingMessageId(null);
+    setError(null);
+    setNote("Started a new chat.");
+  }, []);
+
+  const startEditingLastUserMessage = useCallback(() => {
+    if (!lastUserMessageId || loading) return;
+    const target = messages.find((m) => m.id === lastUserMessageId);
+    if (!target || target.role !== "user") return;
+    setEditingMessageId(lastUserMessageId);
+    setInput(target.text);
+    setError(null);
+    setNote("Editing your last message.");
+    requestAnimationFrame(() => {
+      composerRef.current?.focus();
+    });
+  }, [lastUserMessageId, loading, messages]);
+
+  const cancelEditing = useCallback(() => {
+    setEditingMessageId(null);
+    setInput("");
+    setNote(null);
+  }, []);
+
+  const send = useCallback(async () => {
+    const text = input.trim();
+    if (!text || loading) return;
+
+    const chatId = activeChatId;
+    const thread = threads.find((t) => t.id === chatId);
+    if (!thread) return;
+
+    const wasEditing = Boolean(editingMessageId);
+    let nextMessages: Message[] = [];
+    if (editingMessageId) {
+      const editIndex = thread.messages.findIndex(
+        (m) => m.id === editingMessageId && m.role === "user",
+      );
+      if (editIndex < 0) {
+        setEditingMessageId(null);
+        setError("Could not find that message to edit. Please try again.");
+        return;
+      }
+      const editedMsg = { ...thread.messages[editIndex]!, text };
+      nextMessages = [...thread.messages.slice(0, editIndex), editedMsg];
+    } else {
+      const userMsg: Message = { id: id(), role: "user", text };
+      nextMessages = [...thread.messages, userMsg];
+    }
+
+    setInput("");
+    setEditingMessageId(null);
+    setError(null);
+    setNote(null);
+    const now = new Date().toISOString();
+    const title = chatTitleFromMessages(nextMessages);
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === chatId
+          ? { ...t, messages: nextMessages, title, updatedAt: now }
+          : t,
+      ),
+    );
+    setLoading(true);
+
+    const history = nextMessages.map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ history }),
+      });
+      const data = (await res.json()) as {
+        reply?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || `Request failed (${res.status})`);
+      }
+      if (!data.reply) {
+        throw new Error("Empty response from server.");
+      }
+      const replyMsg: Message = {
+        id: id(),
+        role: "model",
+        text: data.reply,
+      };
+      setThreads((prev) =>
+        prev.map((t) => {
+          if (t.id !== chatId) return t;
+          const withReply = [...nextMessages, replyMsg];
+          return {
+            ...t,
+            messages: withReply,
+            updatedAt: new Date().toISOString(),
+          };
+        }),
+      );
+      if (wasEditing) {
+        setNote("Message updated and response regenerated.");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong.");
+    } finally {
+      setLoading(false);
+    }
+  }, [activeChatId, editingMessageId, input, loading, threads]);
+
+  return (
+    <div className="app">
+      <aside className="sidebar" aria-label="Recent chats">
+        <div className="sidebar-brand">
+          <span className="sidebar-brand-name">Meta Coach</span>
+        </div>
+        <button type="button" className="sidebar-new-chat" onClick={newChat}>
+          New chat
+        </button>
+        <div className="sidebar-search-wrap">
+          <SearchIcon />
+          <input
+            className="sidebar-search"
+            type="search"
+            placeholder="Search chats..."
+            value={chatSearch}
+            onChange={(e) => setChatSearch(e.target.value)}
+            aria-label="Search recent chats"
+          />
+        </div>
+        <div className="sidebar-section-label">Recent</div>
+        <ul className="sidebar-chats">
+          {filteredThreads.map((t) => (
+            <li key={t.id}>
+              <div className="sidebar-chat-row">
+                <button
+                  type="button"
+                  className={
+                    t.id === activeChatId
+                      ? "sidebar-chat sidebar-chat--active"
+                      : "sidebar-chat"
+                  }
+                  onClick={() => selectChat(t.id)}
+                >
+                  <span className="sidebar-chat-title">{t.title}</span>
+                  <span className="sidebar-chat-meta">
+                    {new Date(t.updatedAt).toLocaleDateString(undefined, {
+                      month: "short",
+                      day: "numeric",
+                    })}
+                  </span>
+                </button>
+                {threads.length > 1 ? (
+                  <button
+                    type="button"
+                    className="sidebar-chat-delete"
+                    onClick={() => deleteChat(t.id)}
+                    aria-label={`Delete chat: ${t.title}`}
+                    title="Delete chat"
+                  >
+                    <DeleteIcon />
+                  </button>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+        {filteredThreads.length === 0 ? (
+          <p className="sidebar-empty">No chats match your search.</p>
+        ) : null}
+        {threads.length > 1 ? (
+          <div className="sidebar-footer">
+            <button
+              type="button"
+              className="sidebar-clear ghost-btn"
+              onClick={clearAllChats}
+            >
+              Clear all chats
+            </button>
+          </div>
+        ) : null}
+      </aside>
+
+      <div className="app-main">
+        <header className="app-header">
+          <div className="header-main">
+            <h1 className="app-title">Meta Coach</h1>
+            <p className="app-sub">
+              Your thinking partner for clear, practical next steps.
+            </p>
+          </div>
+          <div className="header-actions">
+            <button type="button" className="ghost-btn" onClick={exportPdf}>
+              Export PDF
+            </button>
+          </div>
+        </header>
+
+        <main className="chat">
+        <ul className="messages" aria-live="polite">
+          {messages.map((m) => (
+            <li
+              key={m.id}
+              className={`bubble bubble--${m.role}`}
+            >
+              <span className="bubble-label">
+                {m.role === "user" ? "You" : "Meta Coach"}
+              </span>
+              <div className="bubble-text">{cleanCoachText(m.text)}</div>
+              {m.role === "user" && m.id === lastUserMessageId ? (
+                <div className="bubble-tools">
+                  <button
+                    type="button"
+                    className="bubble-edit"
+                    onClick={startEditingLastUserMessage}
+                    disabled={loading}
+                    aria-label="Edit your last message"
+                  >
+                    Edit
+                  </button>
+                </div>
+              ) : null}
+              {m.role === "model" && speechCaps.tts ? (
+                <div className="bubble-tools">
+                  <button
+                    type="button"
+                    className="bubble-speak"
+                    onClick={() => speakMessage(m.id, m.text)}
+                    aria-pressed={speakingId === m.id}
+                    aria-label={
+                      speakingId === m.id
+                        ? "Stop reading"
+                        : "Read this reply aloud"
+                    }
+                  >
+                    {speakingId === m.id ? "Stop" : "Listen"}
+                  </button>
+                </div>
+              ) : null}
+            </li>
+          ))}
+          {loading && (
+            <li className="bubble bubble--model bubble--typing">
+              <span className="bubble-label">Meta Coach</span>
+              <div className="typing" aria-hidden>
+                <span />
+                <span />
+                <span />
+              </div>
+            </li>
+          )}
+          <div ref={bottomRef} />
+        </ul>
+
+        {error && (
+          <div className="banner banner--error" role="alert">
+            {error}
+          </div>
+        )}
+        {note && <div className="banner banner--ok">{note}</div>}
+        {!messages.some((m) => m.role === "user") && (
+          <div className="starters">
+            {starterPrompts.map((p) => (
+              <button
+                key={p}
+                type="button"
+                className="starter"
+                onClick={() => setInput(p)}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <form
+          className="composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+        >
+          <textarea
+            ref={composerRef}
+            className="composer-input"
+            rows={2}
+            placeholder={
+              editingMessageId
+                ? "Edit your message, then send to regenerate…"
+                : "Share what’s on your mind…"
+            }
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            disabled={
+              loading || !ready?.canChat || listening
+            }
+            aria-label="Your message"
+          />
+          {speechCaps.stt ? (
+            <button
+              type="button"
+              className={
+                listening ? "composer-mic composer-mic--on" : "composer-mic"
+              }
+              onClick={() => toggleListening()}
+              disabled={loading || !ready?.canChat}
+              aria-pressed={listening}
+              aria-label={listening ? "Stop dictation" : "Dictate with microphone"}
+              title={listening ? "Stop dictation" : "Dictate"}
+            >
+              <MicIcon />
+            </button>
+          ) : null}
+          <button
+            type="submit"
+            className="composer-send"
+            disabled={loading || !ready?.canChat}
+          >
+            {loading ? "…" : editingMessageId ? "Save" : "Send"}
+          </button>
+          {editingMessageId ? (
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={cancelEditing}
+              disabled={loading}
+            >
+              Cancel
+            </button>
+          ) : null}
+        </form>
+        {ready && !ready.canChat ?
+          <p className="composer-hint">The coach is getting things ready. Please try again shortly.</p>
+        : null}
+        </main>
+      </div>
+    </div>
+  );
+}
