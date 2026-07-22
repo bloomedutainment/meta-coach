@@ -34,4 +34,42 @@ export async function ensureKnowledgeSchema(driver: Driver): Promise<void> {
   }
 }
 
+/** Unique id + email constraints for application `:User` nodes. */
+export async function ensureUserSchema(driver: Driver): Promise<void> {
+  const database = getNeo4jDatabase();
+  const session = driver.session({ database });
+  try {
+    await session.executeWrite((tx) =>
+      tx.run(`
+        CREATE CONSTRAINT user_id_unique IF NOT EXISTS
+        FOR (u:User) REQUIRE u.id IS UNIQUE
+      `),
+    );
+    await session.executeWrite((tx) =>
+      tx.run(`
+        CREATE CONSTRAINT user_email_unique IF NOT EXISTS
+        FOR (u:User) REQUIRE u.email IS UNIQUE
+      `),
+    );
+  } finally {
+    await session.close();
+  }
+}
+
+/** Unique id for chat threads owned by users via `:HAS_CHAT`. */
+export async function ensureChatSchema(driver: Driver): Promise<void> {
+  const database = getNeo4jDatabase();
+  const session = driver.session({ database });
+  try {
+    await session.executeWrite((tx) =>
+      tx.run(`
+        CREATE CONSTRAINT chat_id_unique IF NOT EXISTS
+        FOR (c:Chat) REQUIRE c.id IS UNIQUE
+      `),
+    );
+  } finally {
+    await session.close();
+  }
+}
+
 export { VECTOR_INDEX };

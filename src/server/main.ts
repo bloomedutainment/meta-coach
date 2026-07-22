@@ -9,7 +9,11 @@ import ViteExpress from "vite-express";
 
 import { getMetaCoachReply, type ChatTurn } from "./metaCoach.js";
 import { createNeo4jDriverFromEnv } from "./neo4j/driver.js";
-import { ensureKnowledgeSchema } from "./neo4j/schema.js";
+import {
+  ensureChatSchema,
+  ensureKnowledgeSchema,
+  ensureUserSchema,
+} from "./neo4j/schema.js";
 import { extractTextFromPdfBuffer } from "./pdfText.js";
 import {
   ingestKnowledgeText,
@@ -17,6 +21,27 @@ import {
   retrieveRagContext,
   type RagCitation,
 } from "./rag.js";
+import {
+  ChatNotFoundError,
+  deleteAllChatsForUser,
+  deleteChatForUser,
+  isStoredChat,
+  listChatsForUser,
+  upsertChatForUser,
+} from "./chats.js";
+import {
+  clearSessionToken,
+  createUser,
+  deleteUser,
+  getUserById,
+  getUserBySessionToken,
+  listUsers,
+  loginUser,
+  InvalidCredentialsError,
+  UserConflictError,
+  UserNotFoundError,
+  type UserPublic,
+} from "./users.js";
 
 const app = express();
 app.use(express.json({ limit: "512kb" }));
@@ -116,8 +141,333 @@ app.get("/api/ready", (_req, res) => {
     neo4jEnvPresent,
     canChat: gemini === "configured",
     canIngestPdfs: gemini === "configured" && neo4jRagReady,
+    canManageUsers: neo4jRagReady,
     pdfLibraryDir: pdfLibraryDir(),
   });
+});
+
+function isCreateUserBody(
+  x: unknown,
+): x is { email: string; name: string; password: string } {
+  if (!x || typeof x !== "object") return false;
+  const o = x as Record<string, unknown>;
+  return (
+    typeof o.email === "string" &&
+    typeof o.name === "string" &&
+    typeof o.password === "string"
+  );
+}
+
+function isLoginBody(
+  x: unknown,
+): x is { email: string; password: string } {
+  if (!x || typeof x !== "object") return false;
+  const o = x as Record<string, unknown>;
+  return typeof o.email === "string" && typeof o.password === "string";
+}
+
+function bearerToken(req: { headers: { authorization?: string } }): string | null {
+  const header = req.headers.authorization?.trim();
+  if (!header) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  return match?.[1]?.trim() || null;
+}
+
+async function requireAuthUser(
+  req: { headers: { authorization?: string } },
+  res: express.Response,
+): Promise<UserPublic | null> {
+  if (!neo4jRagReady || !neo4jDriver) {
+    res.status(503).json({
+      error:
+        "Neo4j is not available. Set NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD and restart the server.",
+    });
+    return null;
+  }
+  const token = bearerToken(req);
+  if (!token) {
+    res.status(401).json({
+      error: "Missing Authorization Bearer session token. Sign in again.",
+    });
+    return null;
+  }
+  const user = await getUserBySessionToken(neo4jDriver, token);
+  if (!user) {
+    res.status(401).json({ error: "Invalid or expired session. Sign in again." });
+    return null;
+  }
+  return user;
+}
+
+app.post("/api/auth/login", async (req, res) => {
+  if (!neo4jRagReady || !neo4jDriver) {
+    res.status(503).json({
+      error:
+        "Neo4j is not available. Set NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD and restart the server.",
+    });
+    return;
+  }
+  if (!isLoginBody(req.body)) {
+    res.status(400).json({
+      error: 'Body must be JSON: { "email": string, "password": string }.',
+    });
+    return;
+  }
+
+  try {
+    const user = await loginUser({
+      driver: neo4jDriver,
+      email: req.body.email,
+      password: req.body.password,
+    });
+    res.json({ user });
+  } catch (err) {
+    if (err instanceof InvalidCredentialsError) {
+      res.status(401).json({ error: err.message });
+      return;
+    }
+    console.error(err);
+    const message = err instanceof Error ? err.message : "Login failed.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/auth/register", async (req, res) => {
+  if (!neo4jRagReady || !neo4jDriver) {
+    res.status(503).json({
+      error:
+        "Neo4j is not available. Set NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD and restart the server.",
+    });
+    return;
+  }
+  if (!isCreateUserBody(req.body)) {
+    res.status(400).json({
+      error:
+        'Body must be JSON: { "email": string, "name": string, "password": string }.',
+    });
+    return;
+  }
+
+  try {
+    const user = await createUser({
+      driver: neo4jDriver,
+      email: req.body.email,
+      name: req.body.name,
+      password: req.body.password,
+    });
+    res.status(201).json({ user });
+  } catch (err) {
+    if (err instanceof UserConflictError) {
+      res.status(409).json({ error: err.message });
+      return;
+    }
+    const message =
+      err instanceof Error ? err.message : "Failed to create account.";
+    if (/email|name|password/i.test(message)) {
+      res.status(400).json({ error: message });
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/auth/logout", async (req, res) => {
+  if (!neo4jRagReady || !neo4jDriver) {
+    res.status(204).send();
+    return;
+  }
+  const token = bearerToken(req);
+  if (token) {
+    try {
+      await clearSessionToken(neo4jDriver, token);
+    } catch (err) {
+      console.warn("[meta-coach] logout session clear failed:", err);
+    }
+  }
+  res.status(204).send();
+});
+
+app.get("/api/chats", async (req, res) => {
+  const user = await requireAuthUser(req, res);
+  if (!user || !neo4jDriver) return;
+  try {
+    const chats = await listChatsForUser(neo4jDriver, user.id);
+    res.json({ chats });
+  } catch (err) {
+    console.error(err);
+    const message = err instanceof Error ? err.message : "Failed to list chats.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.put("/api/chats/:chatId", async (req, res) => {
+  const user = await requireAuthUser(req, res);
+  if (!user || !neo4jDriver) return;
+
+  const body = req.body as { chat?: unknown };
+  if (!isStoredChat(body.chat) || body.chat.id !== req.params.chatId) {
+    res.status(400).json({
+      error:
+        'Body must be JSON: { "chat": { id, title, updatedAt, messages } } with id matching the URL.',
+    });
+    return;
+  }
+
+  try {
+    const chat = await upsertChatForUser({
+      driver: neo4jDriver,
+      userId: user.id,
+      chat: body.chat,
+    });
+    res.json({ chat });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to save chat.";
+    if (message === "User not found.") {
+      res.status(404).json({ error: message });
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.delete("/api/chats/:chatId", async (req, res) => {
+  const user = await requireAuthUser(req, res);
+  if (!user || !neo4jDriver) return;
+  try {
+    await deleteChatForUser({
+      driver: neo4jDriver,
+      userId: user.id,
+      chatId: req.params.chatId,
+    });
+    res.status(204).send();
+  } catch (err) {
+    if (err instanceof ChatNotFoundError) {
+      res.status(404).json({ error: err.message });
+      return;
+    }
+    console.error(err);
+    const message =
+      err instanceof Error ? err.message : "Failed to delete chat.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.delete("/api/chats", async (req, res) => {
+  const user = await requireAuthUser(req, res);
+  if (!user || !neo4jDriver) return;
+  try {
+    await deleteAllChatsForUser(neo4jDriver, user.id);
+    res.status(204).send();
+  } catch (err) {
+    console.error(err);
+    const message =
+      err instanceof Error ? err.message : "Failed to clear chats.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/users", async (req, res) => {
+  if (!neo4jRagReady || !neo4jDriver) {
+    res.status(503).json({
+      error:
+        "Neo4j is not available. Set NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD and restart the server.",
+    });
+    return;
+  }
+  if (!isCreateUserBody(req.body)) {
+    res.status(400).json({
+      error:
+        'Body must be JSON: { "email": string, "name": string, "password": string }.',
+    });
+    return;
+  }
+
+  try {
+    const user = await createUser({
+      driver: neo4jDriver,
+      email: req.body.email,
+      name: req.body.name,
+      password: req.body.password,
+    });
+    res.status(201).json({ user });
+  } catch (err) {
+    if (err instanceof UserConflictError) {
+      res.status(409).json({ error: err.message });
+      return;
+    }
+    const message = err instanceof Error ? err.message : "Failed to create user.";
+    if (/email|name|password/i.test(message)) {
+      res.status(400).json({ error: message });
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.get("/api/users", async (_req, res) => {
+  if (!neo4jRagReady || !neo4jDriver) {
+    res.status(503).json({
+      error:
+        "Neo4j is not available. Set NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD and restart the server.",
+    });
+    return;
+  }
+  try {
+    const users = await listUsers(neo4jDriver);
+    res.json({ users });
+  } catch (err) {
+    console.error(err);
+    const message = err instanceof Error ? err.message : "Failed to list users.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.get("/api/users/:id", async (req, res) => {
+  if (!neo4jRagReady || !neo4jDriver) {
+    res.status(503).json({
+      error:
+        "Neo4j is not available. Set NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD and restart the server.",
+    });
+    return;
+  }
+  try {
+    const user = await getUserById(neo4jDriver, req.params.id);
+    if (!user) {
+      res.status(404).json({ error: "User not found." });
+      return;
+    }
+    res.json({ user });
+  } catch (err) {
+    console.error(err);
+    const message = err instanceof Error ? err.message : "Failed to get user.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.delete("/api/users/:id", async (req, res) => {
+  if (!neo4jRagReady || !neo4jDriver) {
+    res.status(503).json({
+      error:
+        "Neo4j is not available. Set NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD and restart the server.",
+    });
+    return;
+  }
+  try {
+    await deleteUser(neo4jDriver, req.params.id);
+    res.status(204).send();
+  } catch (err) {
+    if (err instanceof UserNotFoundError) {
+      res.status(404).json({ error: err.message });
+      return;
+    }
+    console.error(err);
+    const message =
+      err instanceof Error ? err.message : "Failed to delete user.";
+    res.status(500).json({ error: message });
+  }
 });
 
 function isChatTurn(x: unknown): x is ChatTurn {
@@ -179,7 +529,7 @@ app.post("/api/chat", async (req, res) => {
   }
 
   const modelName =
-    process.env.GEMINI_MODEL?.trim() || "gemini-2.0-flash";
+    process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
   const embeddingModel = process.env.GEMINI_EMBEDDING_MODEL?.trim();
   const ragTopK = Math.min(
     20,
@@ -290,8 +640,12 @@ async function main() {
     try {
       await neo4jDriver.verifyConnectivity();
       await ensureKnowledgeSchema(neo4jDriver);
+      await ensureUserSchema(neo4jDriver);
+      await ensureChatSchema(neo4jDriver);
       neo4jRagReady = true;
-      console.log("[meta-coach] Neo4j RAG ready (vector index + constraints).");
+      console.log(
+        "[meta-coach] Neo4j ready (RAG + User + Chat constraints).",
+      );
     } catch (e) {
       console.error("[meta-coach] Neo4j setup failed; RAG and ingest disabled.", e);
       await neo4jDriver.close().catch(() => {});

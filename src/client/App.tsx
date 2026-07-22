@@ -3,6 +3,8 @@ import "./App.css";
 import jsPDF from "jspdf";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import AuthScreen, { type AuthUser } from "./AuthScreen";
+
 type Role = "user" | "model";
 
 type Message = {
@@ -35,6 +37,56 @@ const WELCOME_TEXT =
 const CHATS_STORAGE_KEY = "meta-coach-recent-chats-v1";
 const ACTIVE_CHAT_KEY = "meta-coach-active-chat-v1";
 const LEGACY_SESSIONS_KEY = "meta-coach-sessions-v1";
+const AUTH_STORAGE_KEY = "meta-coach-auth-user-v1";
+
+function authHeaders(user: AuthUser): HeadersInit {
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${user.sessionToken}`,
+  };
+}
+
+function loadStoredAuthUser(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AuthUser>;
+    if (
+      typeof parsed.id !== "string" ||
+      typeof parsed.email !== "string" ||
+      typeof parsed.name !== "string" ||
+      typeof parsed.sessionToken !== "string"
+    ) {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      email: parsed.email,
+      name: parsed.name,
+      sessionToken: parsed.sessionToken,
+      createdAt:
+        typeof parsed.createdAt === "string"
+          ? parsed.createdAt
+          : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function emptyWelcomeThread(): ChatThread {
+  const tid = id();
+  return {
+    id: tid,
+    title: "New chat",
+    updatedAt: new Date().toISOString(),
+    messages: newWelcomeMessages(),
+  };
+}
+
+function activeChatStorageKey(userId: string): string {
+  return `${ACTIVE_CHAT_KEY}:${userId}`;
+}
 
 function id() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -227,9 +279,14 @@ function DeleteIcon() {
 }
 
 export default function App() {
-  const [boot] = useState(loadInitialChatsState);
-  const [threads, setThreads] = useState<ChatThread[]>(boot.threads);
-  const [activeChatId, setActiveChatId] = useState(boot.activeChatId);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() =>
+    loadStoredAuthUser(),
+  );
+  const [bootThread] = useState(() => emptyWelcomeThread());
+  const [threads, setThreads] = useState<ChatThread[]>([bootThread]);
+  const [activeChatId, setActiveChatId] = useState(bootThread.id);
+  const [chatsReady, setChatsReady] = useState(false);
+  const skipChatSyncRef = useRef(true);
   const [chatSearch, setChatSearch] = useState("");
   const [input, setInput] = useState("");
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -277,13 +334,34 @@ export default function App() {
   }, [chatSearch, sortedThreads]);
 
   useEffect(() => {
+    if (!authUser || !chatsReady) return;
+    if (skipChatSyncRef.current) {
+      skipChatSyncRef.current = false;
+      return;
+    }
+
     try {
-      localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(threads));
-      localStorage.setItem(ACTIVE_CHAT_KEY, activeChatId);
+      localStorage.setItem(activeChatStorageKey(authUser.id), activeChatId);
     } catch {
       /* ignore */
     }
-  }, [threads, activeChatId]);
+
+    const timer = window.setTimeout(() => {
+      void Promise.all(
+        threads.map((chat) =>
+          fetch(`/api/chats/${encodeURIComponent(chat.id)}`, {
+            method: "PUT",
+            headers: authHeaders(authUser),
+            body: JSON.stringify({ chat }),
+          }),
+        ),
+      ).catch((err) => {
+        console.warn("[meta-coach] chat sync failed:", err);
+      });
+    }, 450);
+
+    return () => window.clearTimeout(timer);
+  }, [threads, activeChatId, authUser, chatsReady]);
 
   const loadReady = useCallback(async () => {
     try {
@@ -298,6 +376,123 @@ export default function App() {
   useEffect(() => {
     void loadReady();
   }, [loadReady]);
+
+  useEffect(() => {
+    if (!authUser) {
+      setChatsReady(false);
+      return;
+    }
+
+    let cancelled = false;
+    setChatsReady(false);
+
+    void (async () => {
+      try {
+        const res = await fetch("/api/chats", {
+          headers: authHeaders(authUser),
+        });
+        const data = (await res.json()) as {
+          chats?: ChatThread[];
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || `Failed to load chats (${res.status})`);
+        }
+
+        let next = Array.isArray(data.chats) ? data.chats : [];
+        if (next.length === 0) {
+          const welcome = emptyWelcomeThread();
+          const saveRes = await fetch(
+            `/api/chats/${encodeURIComponent(welcome.id)}`,
+            {
+              method: "PUT",
+              headers: authHeaders(authUser),
+              body: JSON.stringify({ chat: welcome }),
+            },
+          );
+          if (!saveRes.ok) {
+            const saveData = (await saveRes.json()) as { error?: string };
+            throw new Error(
+              saveData.error || `Failed to create first chat (${saveRes.status})`,
+            );
+          }
+          next = [welcome];
+        }
+
+        if (cancelled) return;
+
+        let storedActive: string | null = null;
+        try {
+          storedActive = localStorage.getItem(
+            activeChatStorageKey(authUser.id),
+          );
+        } catch {
+          /* ignore */
+        }
+
+        skipChatSyncRef.current = true;
+        setThreads(next);
+        setActiveChatId(
+          storedActive && next.some((t) => t.id === storedActive)
+            ? storedActive
+            : next[0]!.id,
+        );
+        setChatsReady(true);
+        setError(null);
+      } catch (err) {
+        if (cancelled) return;
+        console.error(err);
+        const welcome = emptyWelcomeThread();
+        skipChatSyncRef.current = true;
+        setThreads([welcome]);
+        setActiveChatId(welcome.id);
+        setChatsReady(true);
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Could not load your chats from Neo4j.",
+        );
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
+
+  const handleAuthenticated = useCallback((user: AuthUser) => {
+    try {
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
+    } catch {
+      /* ignore */
+    }
+    setAuthUser(user);
+  }, []);
+
+  const logout = useCallback(() => {
+    const token = authUser?.sessionToken;
+    if (token) {
+      void fetch("/api/auth/logout", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }).catch(() => {});
+    }
+    try {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+    } catch {
+      /* ignore */
+    }
+    const welcome = emptyWelcomeThread();
+    skipChatSyncRef.current = true;
+    setThreads([welcome]);
+    setActiveChatId(welcome.id);
+    setChatsReady(false);
+    setAuthUser(null);
+    setNote(null);
+    setError(null);
+  }, [authUser]);
 
   useEffect(() => {
     setSpeechCaps({
@@ -425,18 +620,32 @@ export default function App() {
   );
 
   const clearAllChats = useCallback(() => {
-    const welcome = newWelcomeMessages();
-    const tid = id();
-    const now = new Date().toISOString();
-    setThreads([
-      { id: tid, title: "New chat", updatedAt: now, messages: welcome },
-    ]);
-    setActiveChatId(tid);
+    const welcome = emptyWelcomeThread();
+    if (authUser) {
+      void (async () => {
+        try {
+          await fetch("/api/chats", {
+            method: "DELETE",
+            headers: authHeaders(authUser),
+          });
+          await fetch(`/api/chats/${encodeURIComponent(welcome.id)}`, {
+            method: "PUT",
+            headers: authHeaders(authUser),
+            body: JSON.stringify({ chat: welcome }),
+          });
+        } catch (err) {
+          console.warn("[meta-coach] clear chats failed:", err);
+        }
+      })();
+    }
+    skipChatSyncRef.current = true;
+    setThreads([welcome]);
+    setActiveChatId(welcome.id);
     setInput("");
     setEditingMessageId(null);
     setError(null);
     setNote("All chats cleared.");
-  }, []);
+  }, [authUser]);
 
   const deleteChat = useCallback(
     (chatId: string) => {
@@ -459,10 +668,18 @@ export default function App() {
       if (chatId === activeChatId && remaining.length > 0) {
         setActiveChatId(remaining[0]!.id);
       }
+      if (authUser) {
+        void fetch(`/api/chats/${encodeURIComponent(chatId)}`, {
+          method: "DELETE",
+          headers: authHeaders(authUser),
+        }).catch((err) => {
+          console.warn("[meta-coach] delete chat failed:", err);
+        });
+      }
       setError(null);
       setNote("Chat deleted.");
     },
-    [activeChatId, sortedThreads, threads.length],
+    [activeChatId, authUser, sortedThreads, threads.length],
   );
 
   const exportPdf = useCallback(() => {
@@ -647,11 +864,16 @@ export default function App() {
     }
   }, [activeChatId, editingMessageId, input, loading, threads]);
 
+  if (!authUser) {
+    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+  }
+
   return (
     <div className="app">
       <aside className="sidebar" aria-label="Recent chats">
         <div className="sidebar-brand">
           <span className="sidebar-brand-name">Meta Coach</span>
+          <span className="sidebar-user-name">{authUser.name}</span>
         </div>
         <button type="button" className="sidebar-new-chat" onClick={newChat}>
           New chat
@@ -707,8 +929,15 @@ export default function App() {
         {filteredThreads.length === 0 ? (
           <p className="sidebar-empty">No chats match your search.</p>
         ) : null}
-        {threads.length > 1 ? (
-          <div className="sidebar-footer">
+        <div className="sidebar-footer">
+          <button
+            type="button"
+            className="sidebar-clear ghost-btn"
+            onClick={logout}
+          >
+            Sign out
+          </button>
+          {threads.length > 1 ? (
             <button
               type="button"
               className="sidebar-clear ghost-btn"
@@ -716,8 +945,8 @@ export default function App() {
             >
               Clear all chats
             </button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </aside>
 
       <div className="app-main">
