@@ -39,13 +39,26 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  height: 100vh;
   background-color: var(--bg-base);
   color: var(--text-primary);
 }
 
 #root {
   min-height: 100vh;
+  height: 100vh;
   background-color: var(--bg-base);
+}
+
+/* Ensure layout heights update correctly on window resize */
+html, body, #root {
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* Use consistent box-sizing to avoid layout jumps */
+*, *::before, *::after {
+  box-sizing: border-box;
 }
 
 h1 {

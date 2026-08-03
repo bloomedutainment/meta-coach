@@ -3,12 +3,19 @@
   flex-direction: row;
   align-items: stretch;
   min-height: 100vh;
-  width: 100%;
+  height: 100vh;
+  width: 100vw;
   margin: 0;
   padding: 0;
   box-sizing: border-box;
   background-color: var(--bg-base);
   color: var(--text-primary);
+  overflow: hidden;
+}
+
+.app {
+  position: relative;
+  z-index: 0;
 }
 
 .app-main {
@@ -16,28 +23,180 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 100vh;
-  max-width: 50rem;
-  margin: 0 auto;
-  padding: 1.25rem 1rem 1.75rem;
+  min-height: 0;
+  height: 100%;
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding-inline: max(env(safe-area-inset-left, 0.75rem), clamp(0.75rem, 3vw, 2rem));
+  padding-top: clamp(0.75rem, 2vh, 1.5rem);
+  padding-bottom: clamp(0.75rem, 4vh, 1.5rem);
   box-sizing: border-box;
   background-color: var(--bg-base);
+  overflow: hidden;
+  transition: padding-left 220ms cubic-bezier(.2,.9,.2,1);
+  position: relative;
+  z-index: 10;
 }
 
 .sidebar {
-  width: 17rem;
+  width: clamp(14rem, 18vw, 22rem);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  max-height: 100vh;
+  height: 100vh;
+  overflow: auto;
   border-right: 1px solid var(--border-default);
   background: var(--bg-raised);
-  padding: 0.85rem 0.6rem;
+  padding: 0.75rem 0.5rem;
   box-sizing: border-box;
+}
+
+.sidebar--collapsed {
+  width: 0 !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  overflow: hidden !important;
+}
+
+.sidebar-resizer {
+  width: 6px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s;
+}
+.sidebar-resizer:hover {
+  background: rgba(255,255,255,0.03);
+}
+
+/* Animated sidebar + inner content */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-width: 0;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-default);
+  box-sizing: border-box;
+  transition: width 260ms cubic-bezier(.2,.9,.2,1), box-shadow 220ms ease;
+  overflow: hidden;
+  position: relative;
+  will-change: width;
+  z-index: 20;
+}
+
+.sidebar-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  transition: opacity 200ms cubic-bezier(.2,.9,.2,1), transform 220ms cubic-bezier(.2,.9,.2,1);
+  opacity: 1;
+  transform: translateX(0);
+  will-change: opacity, transform;
+}
+
+.sidebar--collapsed {
+  width: 48px !important;
+  box-shadow: none;
+}
+
+.sidebar--collapsed .sidebar-inner {
+  opacity: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
+}
+
+.sidebar-toggle {
+  position: fixed;
+  top: 16px;
+  left: 16px; /* overridden inline when rendered */
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 200ms cubic-bezier(.2,.9,.2,1), background 160ms ease, box-shadow 160ms ease;
+  box-shadow: 0 8px 26px rgba(0,0,0,0.45);
+  z-index: 99999;
+}
+
+/* When the sidebar is collapsed, add extra left padding to the main area
+   so the toggle (which overlaps the edge) doesn't obscure content. */
+.sidebar--collapsed + .app-main {
+  padding-left: calc(1rem + 18px);
+}
+
+.chev {
+  transition: transform 180ms cubic-bezier(.2,.9,.2,1);
+}
+.chev-right {
+  transform: rotate(0deg);
+}
+.chev-left {
+  transform: rotate(180deg);
+}
+
+/* resizer visibility */
+.sidebar-resizer {
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+.sidebar--collapsed + .sidebar-resizer,
+.sidebar--collapsed ~ .sidebar-resizer {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-4px);
+}
+
+/* When collapsed show only the chevron toggle */
+.sidebar--collapsed .sidebar-brand-name,
+.sidebar--collapsed .sidebar-user-name {
+  display: none;
+}
+
+.sidebar-toggle {
+  font-size: 0.75rem;
+  padding: 0.25rem 0.5rem;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
 }
 
 .sidebar-brand {
   padding: 0.35rem 0.5rem 0.65rem;
+}
+.sidebar-brand {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: transparent;
+}
+
+.sidebar-brand-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  width: 100%;
+}
+
+.sidebar-brand-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
 }
 
 .sidebar-brand-name {
@@ -45,6 +204,17 @@
   font-weight: 650;
   letter-spacing: -0.02em;
   color: color-mix(in srgb, var(--accent-blue) 70%, var(--accent-orange) 30%);
+}
+
+/* Logo that replaces the textual brand in the sidebar header */
+.sidebar-logo {
+  display: block;
+  height: 3rem; /* approx h-12 */
+  width: auto;
+  object-fit: contain;
+}
+@media (min-width: 1024px) {
+  .sidebar-logo { height: 3.5rem; }
 }
 
 .sidebar-new-chat {
@@ -122,12 +292,31 @@
   list-style: none;
   margin: 0;
   padding: 0;
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
+}
+.sidebar-new-chat,
+.sidebar-search-wrap {
+  position: relative;
+  z-index: 2;
+  background: transparent;
+  margin-top: 0.35rem;
+}
+.sidebar-footer {
+  flex: 0 0 auto;
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-default);
+  background: transparent; /* inherit main sidebar background */
+  z-index: 3;
 }
 
 .sidebar-chat {
@@ -166,9 +355,12 @@
 .sidebar-chat-title {
   font-size: 0.82rem;
   line-height: 1.35;
+  /* Multi-line clamp (WebKit) with a non-prefixed fallback where supported */
   display: -webkit-box;
-  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  /* modern non-prefixed property (if supported by UA) */
+  line-clamp: 2;
   overflow: hidden;
   width: 100%;
 }
@@ -209,14 +401,7 @@
   height: 0.95rem;
 }
 
-.sidebar-footer {
-  margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--border-default);
-}
+/* duplicate footer block removed — single `.sidebar-footer` declaration above is authoritative */
 
 .sidebar-empty {
   margin: 0.1rem 0 0.35rem;
@@ -232,34 +417,70 @@
 
 @media (max-width: 768px) {
   .app {
-    flex-direction: column;
+    flex-direction: row;
   }
 
   .sidebar {
-    width: 100%;
-    min-height: auto;
-    max-height: 11rem;
-    border-right: none;
-    border-bottom: 1px solid var(--border-default);
+    height: 100vh;
+    min-height: 0;
+    max-height: 100vh;
+    border-right: 1px solid var(--border-default);
+    border-bottom: none;
+    overflow: hidden;
   }
 
   .sidebar-chats {
-    flex-direction: row;
-    flex-wrap: wrap;
-    overflow-x: auto;
-    overflow-y: hidden;
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
     gap: 0.35rem;
     padding-bottom: 0.25rem;
   }
 
   .sidebar-chats li {
     flex: 0 0 auto;
-    max-width: 11rem;
+    max-width: 100%;
   }
 
   .sidebar-chat {
     min-height: 3.25rem;
   }
+}
+
+/* Keep the sidebar and main workspace in one full-height horizontal row. */
+html,
+body,
+#root,
+.app {
+  height: 100vh;
+  margin: 0;
+  overflow: hidden;
+}
+
+.app {
+  display: flex;
+  flex-direction: row;
+  width: 100vw;
+  min-height: 0;
+}
+
+.sidebar {
+  height: 100vh;
+  flex-shrink: 0;
+}
+
+.app-main {
+  flex: 1;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin-top: 0;
+  clear: both;
+  position: relative;
+  top: auto;
+  bottom: auto;
 }
 
 .composer-hint {
@@ -385,28 +606,44 @@
   flex-direction: column;
   min-height: 0;
   border: 1px solid var(--border-default);
-  border-radius: 14px;
-  padding: 0.9rem;
+  border-radius: 12px;
+  padding: 0.75rem;
   background: var(--bg-raised);
+  overflow: hidden; /* contain scrolling to inner scroll element */
+}
+
+.chat-scroll {
+  flex: 1 1 auto;
+  min-height: 0; /* allow proper flex child clipping */
+  min-width: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .messages {
   list-style: none;
   margin: 0;
-  padding: 0;
-  flex: 1;
-  overflow-y: auto;
+  padding: 0 0.5rem calc(3.5rem + env(safe-area-inset-bottom, 0.5rem));
+  flex: 0 0 auto; /* let chat handle scrolling */
+  min-height: 0;
+  overflow: visible;
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  gap: 0.6rem;
+  width: 100%;
+  max-width: 64rem; /* readable line length (~1024px) */
+  margin-left: auto;
+  margin-right: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .bubble {
-  max-width: 92%;
-  padding: 0.72rem 0.9rem;
-  border-radius: 14px;
+  max-width: 100%;
+  padding: 0.6rem 0.75rem;
+  border-radius: 12px;
   text-align: left;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
 }
 
 .bubble--user {
@@ -499,6 +736,7 @@
 .starters {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
   gap: 0.5rem;
   margin-bottom: 0.65rem;
 }
@@ -508,6 +746,9 @@
   border: 1px solid var(--border-default);
   padding: 0.38rem 0.72rem;
   font-size: 0.8rem;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   background: rgba(255, 255, 255, 0.05);
   color: var(--text-primary);
 }
@@ -517,21 +758,29 @@
   background: color-mix(in srgb, var(--accent-orange) 12%, transparent);
 }
 
+.composer-wrap {
+  flex: none; /* keep composer pinned */
+  border-top: 1px solid var(--border-default);
+  background: transparent;
+  padding: 0.5rem 0.25rem;
+}
+
 .composer {
   display: flex;
   gap: 0.5rem;
   align-items: flex-end;
-  margin-top: 0.9rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--border-default);
+  margin: 0;
+  padding: 0.25rem 0;
+  position: relative;
+  z-index: 4;
 }
 
 .composer-input {
   flex: 1;
   resize: none;
-  border-radius: 12px;
+  border-radius: 10px;
   border: 1px solid var(--border-default);
-  padding: 0.6rem 0.75rem;
+  padding: 0.5rem 0.65rem;
   font: inherit;
   line-height: 1.45;
   background: var(--bg-base);
@@ -575,9 +824,9 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 2.65rem;
-  height: 2.65rem;
-  border-radius: 12px;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 10px;
   border: 1px solid var(--border-default);
   padding: 0;
   background: rgba(255, 255, 255, 0.05);
@@ -756,4 +1005,93 @@
 
 .auth-link:hover {
   color: color-mix(in srgb, var(--accent-blue) 82%, white);
+}
+
+/* Layout overrides: full-viewport main container and readable message column */
+.app-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  width: 100vw !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+
+.app-header {
+  position: sticky;
+  top: 1rem;
+  z-index: 6;
+}
+
+.messages {
+  max-width: 900px;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+}
+
+.bubble {
+  max-width: 100%;
+}
+
+@media (max-width: 520px) {
+  .app-main {
+    padding: 0.75rem 0.6rem 1rem !important;
+  }
+  .messages {
+    padding-left: 0.4rem;
+    padding-right: 0.4rem;
+    max-width: calc(100% - 1rem);
+  }
+  .app-header { top: 0.6rem; padding: 0.75rem 0.8rem; }
+}
+
+/* Desktop-specific polish */
+@media (min-width: 1024px) {
+  .app-main {
+    padding: 1.5rem 2rem 1.5rem;
+  }
+
+  .sidebar {
+    width: 20rem;
+    padding: 0.9rem 0.75rem;
+  }
+
+  .sidebar-toggle {
+    right: -22px;
+    top: 18px;
+  }
+
+  .chat {
+    padding: 1rem;
+    border-radius: 14px;
+  }
+
+  .messages {
+    max-width: 1100px;
+    gap: 1rem;
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+
+  .bubble {
+    padding: 0.75rem 0.9rem;
+    border-radius: 13px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.32);
+  }
+
+  .composer {
+    margin-top: 1rem;
+    padding-top: 0.9rem;
+  }
+
+  .composer-input {
+    padding: 0.65rem 0.85rem;
+  }
 }

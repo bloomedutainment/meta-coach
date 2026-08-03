@@ -54,7 +54,7 @@ export default function AuthScreen({ onAuthenticated }: Props) {
   return (
     <div className="auth-screen">
       <div className="auth-panel">
-        <div className="auth-brand">Meta Coach</div>
+        <div className="auth-brand">BLOOM Meta Coach</div>
         <p className="auth-tagline">
           {mode === "login"
             ? "Sign in to continue your coaching chats."

@@ -14,7 +14,11 @@ export async function embedText(params: {
 }): Promise<number[]> {
   const modelName = params.model?.trim() || DEFAULT_EMBEDDING_MODEL;
   const genAI = new GoogleGenerativeAI(params.apiKey);
-  const model = genAI.getGenerativeModel({ model: modelName });
+  const apiVersion = process.env.GEMINI_API_VERSION?.trim() || "v1";
+  const model = genAI.getGenerativeModel(
+    { model: modelName },
+    { apiVersion },
+  );
   const use768 =
     modelName === DEFAULT_EMBEDDING_MODEL ||
     modelName.startsWith("gemini-embedding");

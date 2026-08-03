@@ -146,6 +146,36 @@ app.get("/api/ready", (_req, res) => {
   });
 });
 
+app.get("/api/models", async (_req, res) => {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    res.status(503).json({ error: "Missing GEMINI_API_KEY." });
+    return;
+  }
+
+  try {
+    const response = await fetch("https://generativelanguage.googleapis.com/v1/models", {
+      headers: { "x-goog-api-key": apiKey },
+    });
+    const payload = await response.json();
+
+    if (!response.ok) {
+      res.status(response.status).json({
+        error:
+          payload.error?.message ||
+          `Failed to list Gemini models. HTTP ${response.status}`,
+        details: payload,
+      });
+      return;
+    }
+
+    res.json(payload);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to list Gemini models.";
+    res.status(500).json({ error: message });
+  }
+});
+
 function isCreateUserBody(
   x: unknown,
 ): x is { email: string; name: string; password: string } {
@@ -529,7 +559,7 @@ app.post("/api/chat", async (req, res) => {
   }
 
   const modelName =
-    process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+    process.env.GEMINI_MODEL?.trim() || "gemini-3.1-flash-lite";
   const embeddingModel = process.env.GEMINI_EMBEDDING_MODEL?.trim();
   const ragTopK = Math.min(
     20,

@@ -32,7 +32,7 @@ type LegacySavedSession = {
 };
 
 const WELCOME_TEXT =
-  "Hi — I’m Meta Coach. What are you working on or thinking through today?";
+  "Hi — I’m BLOOM Meta Coach. What are you working on or thinking through today?";
 
 const CHATS_STORAGE_KEY = "meta-coach-recent-chats-v1";
 const ACTIVE_CHAT_KEY = "meta-coach-active-chat-v1";
@@ -200,10 +200,10 @@ function cleanCoachText(text: string): string {
     .trim();
 }
 
-function getSpeechRecognitionCtor(): (new () => SpeechRecognition) | null {
+function getSpeechRecognitionCtor(): (new () => any) | null {
   const w = window as unknown as {
-    SpeechRecognition?: new () => SpeechRecognition;
-    webkitSpeechRecognition?: new () => SpeechRecognition;
+    SpeechRecognition?: new () => any;
+    webkitSpeechRecognition?: new () => any;
   };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
@@ -282,6 +282,9 @@ export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(() =>
     loadStoredAuthUser(),
   );
+  const [appRoute, setAppRoute] = useState<string>(() =>
+    window.location.pathname || "/",
+  );
   const [bootThread] = useState(() => emptyWelcomeThread());
   const [threads, setThreads] = useState<ChatThread[]>([bootThread]);
   const [activeChatId, setActiveChatId] = useState(bootThread.id);
@@ -294,17 +297,36 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState<ReadyResponse | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const v = localStorage.getItem("meta.sidebarWidth");
+      return v ? Number(v) : 272; // default ~17rem
+    } catch {
+      return 272;
+    }
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("meta.sidebarCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const isResizingRef = useRef(false);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const recognitionRef = useRef<any | null>(null);
   const dictationBaseRef = useRef("");
   const [listening, setListening] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [speechCaps, setSpeechCaps] = useState({ stt: false, tts: false });
+  const [preferredVoice, setPreferredVoice] =
+    useState<SpeechSynthesisVoice | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const starterPrompts = [
     "Help me decide between two options",
     "Break this big goal into weekly steps",
     "Challenge my assumptions on this plan",
+    "Use the WFO process for discovery, planning and resourcing"
   ];
 
   const activeThread = threads.find((t) => t.id === activeChatId);
@@ -460,14 +482,25 @@ export default function App() {
     };
   }, [authUser]);
 
-  const handleAuthenticated = useCallback((user: AuthUser) => {
-    try {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
-    } catch {
-      /* ignore */
+  const navigateTo = useCallback((route: string) => {
+    if (window.location.pathname !== route) {
+      window.history.replaceState({}, "", route);
     }
-    setAuthUser(user);
+    setAppRoute(route);
   }, []);
+
+  const handleAuthenticated = useCallback(
+    (user: AuthUser) => {
+      try {
+        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
+      } catch {
+        /* ignore */
+      }
+      setAuthUser(user);
+      navigateTo("/");
+    },
+    [navigateTo],
+  );
 
   const logout = useCallback(() => {
     const token = authUser?.sessionToken;
@@ -492,13 +525,50 @@ export default function App() {
     setAuthUser(null);
     setNote(null);
     setError(null);
-  }, [authUser]);
+    navigateTo("/login");
+  }, [authUser, navigateTo]);
 
   useEffect(() => {
     setSpeechCaps({
       stt: getSpeechRecognitionCtor() !== null,
       tts: typeof window.speechSynthesis !== "undefined",
     });
+  }, []);
+
+  useEffect(() => {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+
+    const chooseVoice = () => {
+      const voices = synth.getVoices();
+      const englishVoices = voices.filter((voice) =>
+        voice.lang.toLowerCase().startsWith("en"),
+      );
+      const exactNames = [
+        "Microsoft Jenny Online (Natural)",
+        "Google US English",
+        "Samantha",
+        "Microsoft Zira",
+      ];
+      const exactVoice = exactNames.reduce<SpeechSynthesisVoice | null>(
+        (selected, name) =>
+          selected ||
+          englishVoices.find((voice) =>
+            voice.name.toLowerCase() === name.toLowerCase(),
+          ) ||
+          null,
+        null,
+      );
+      const fallbackVoice = englishVoices.find((voice) =>
+        /female|natural|google/i.test(voice.name),
+      );
+
+      setPreferredVoice(exactVoice || fallbackVoice || englishVoices[0] || null);
+    };
+
+    chooseVoice();
+    synth.addEventListener("voiceschanged", chooseVoice);
+    return () => synth.removeEventListener("voiceschanged", chooseVoice);
   }, []);
 
   useEffect(() => {
@@ -522,6 +592,15 @@ export default function App() {
     setListening(false);
   }, []);
 
+  useEffect(() => {
+    if (authUser && window.location.pathname === "/login") {
+      navigateTo("/");
+    }
+    if (!authUser && window.location.pathname !== "/login") {
+      navigateTo("/login");
+    }
+  }, [authUser, navigateTo]);
+
   const toggleListening = useCallback(() => {
     if (listening) {
       stopListening();
@@ -539,7 +618,7 @@ export default function App() {
     r.continuous = true;
     r.interimResults = true;
     let accumulated = "";
-    r.onresult = (event: SpeechRecognitionEvent) => {
+    r.onresult = (event: any) => {
       let interim = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const piece = event.results[i]![0]!.transcript;
@@ -548,7 +627,7 @@ export default function App() {
       }
       setInput(dictationBaseRef.current + accumulated + interim);
     };
-    r.onerror = (event: SpeechRecognitionErrorEvent) => {
+    r.onerror = (event: any) => {
       if (
         event.error === "not-allowed" ||
         event.error === "service-not-allowed"
@@ -586,13 +665,16 @@ export default function App() {
     synth.cancel();
     const u = new SpeechSynthesisUtterance(plain);
     u.lang = navigator.language || "en-US";
+    if (preferredVoice) u.voice = preferredVoice;
+    u.rate = 0.95;
+    u.pitch = 1.0;
     u.onend = () =>
       setSpeakingId((cur) => (cur === messageId ? null : cur));
     u.onerror = () =>
       setSpeakingId((cur) => (cur === messageId ? null : cur));
     synth.speak(u);
     setSpeakingId(messageId);
-  }, [speakingId]);
+  }, [preferredVoice, speakingId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -690,7 +772,7 @@ export default function App() {
 
     doc.setFont("helvetica", "bold");
     doc.setFontSize(16);
-    doc.text("Meta Coach Session", margin, y);
+    doc.text("BLOOM Meta Coach Session", margin, y);
     y += 24;
 
     doc.setFont("helvetica", "normal");
@@ -699,7 +781,7 @@ export default function App() {
     y += 22;
 
     for (const m of messages) {
-      const speaker = m.role === "user" ? "You" : "Meta Coach";
+      const speaker = m.role === "user" ? "You" : "BLOOM Meta Coach";
       doc.setFont("helvetica", "bold");
       doc.setFontSize(11);
       if (y > doc.internal.pageSize.getHeight() - margin) {
@@ -864,33 +946,105 @@ export default function App() {
     }
   }, [activeChatId, editingMessageId, input, loading, threads]);
 
+
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("meta.sidebarWidth", String(sidebarWidth));
+    } catch {}
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("meta.sidebarCollapsed", sidebarCollapsed ? "1" : "0");
+    } catch {}
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    const collapseOnSmallViewport = () => {
+      if (window.innerWidth < 800) {
+        setSidebarCollapsed(true);
+      }
+    };
+
+    collapseOnSmallViewport();
+    window.addEventListener("resize", collapseOnSmallViewport);
+    return () => window.removeEventListener("resize", collapseOnSmallViewport);
+  }, []);
+
+  // Resize handlers
+  useEffect(() => {
+    function onPointerMove(e: PointerEvent) {
+      if (!isResizingRef.current) return;
+      const clientX = e.clientX;
+      const min = 200;
+      const max = 520;
+      const newWidth = Math.min(max, Math.max(min, clientX));
+      setSidebarWidth(newWidth);
+    }
+    function onPointerUp() {
+      isResizingRef.current = false;
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    }
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+  }, []);
+
+  const startResize = useCallback((e: any) => {
+    isResizingRef.current = true;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    // ensure pointer capture
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((s) => !s);
+  }, []);
+
   if (!authUser) {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;
   }
 
   return (
     <div className="app">
-      <aside className="sidebar" aria-label="Recent chats">
-        <div className="sidebar-brand">
-          <span className="sidebar-brand-name">Meta Coach</span>
+      <aside
+        className={`sidebar ${sidebarCollapsed ? "sidebar--collapsed" : ""}`}
+        aria-label="Recent chats"
+        style={{ width: sidebarCollapsed ? 48 : sidebarWidth }}
+      >
+        <div className="sidebar-brand sidebar-brand-center">
+          <div className="sidebar-brand-top">
+            <img
+              src="/Blooming_BLOOM_LOGO.png"
+              alt="BLOOM Meta Coach"
+              className="sidebar-logo sidebar-brand-name"
+            />
+          </div>
           <span className="sidebar-user-name">{authUser.name}</span>
         </div>
-        <button type="button" className="sidebar-new-chat" onClick={newChat}>
-          New chat
-        </button>
-        <div className="sidebar-search-wrap">
-          <SearchIcon />
-          <input
-            className="sidebar-search"
-            type="search"
-            placeholder="Search chats..."
-            value={chatSearch}
-            onChange={(e) => setChatSearch(e.target.value)}
-            aria-label="Search recent chats"
-          />
-        </div>
-        <div className="sidebar-section-label">Recent</div>
-        <ul className="sidebar-chats">
+        <div className="sidebar-inner" aria-hidden={sidebarCollapsed}>
+          <button type="button" className="sidebar-new-chat" onClick={newChat}>
+            New chat
+          </button>
+          <div className="sidebar-search-wrap">
+            <SearchIcon />
+            <input
+              className="sidebar-search"
+              type="search"
+              placeholder="Search chats..."
+              value={chatSearch}
+              onChange={(e) => setChatSearch(e.target.value)}
+              aria-label="Search recent chats"
+            />
+          </div>
+          <div className="sidebar-section-label">Recent</div>
+          <ul className="sidebar-chats">
           {filteredThreads.map((t) => (
             <li key={t.id}>
               <div className="sidebar-chat-row">
@@ -925,11 +1079,11 @@ export default function App() {
               </div>
             </li>
           ))}
-        </ul>
-        {filteredThreads.length === 0 ? (
-          <p className="sidebar-empty">No chats match your search.</p>
-        ) : null}
-        <div className="sidebar-footer">
+          </ul>
+          {filteredThreads.length === 0 ? (
+            <p className="sidebar-empty">No chats match your search.</p>
+          ) : null}
+          <div className="sidebar-footer">
           <button
             type="button"
             className="sidebar-clear ghost-btn"
@@ -947,12 +1101,45 @@ export default function App() {
             </button>
           ) : null}
         </div>
+        </div>
       </aside>
+      {/* Fixed toggle placed outside the sidebar so it always sits above content */}
+      <button
+        type="button"
+        className="sidebar-toggle"
+        onClick={toggleSidebar}
+        aria-pressed={sidebarCollapsed}
+        title={sidebarCollapsed ? "Open sidebar" : "Close sidebar"}
+        style={{
+          left: sidebarCollapsed ? 8 : Math.max(12, sidebarWidth - 18),
+        }}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="16"
+          height="16"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden
+          className={sidebarCollapsed ? "chev chev-right" : "chev chev-left"}
+        >
+          <path d="M8 5l8 7-8 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {/* Resizer handle */}
+      {!sidebarCollapsed && (
+        <div
+          className="sidebar-resizer"
+          onPointerDown={startResize}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+        />
+      )}
 
       <div className="app-main">
         <header className="app-header">
           <div className="header-main">
-            <h1 className="app-title">Meta Coach</h1>
+            <h1 className="app-title">BLOOM Meta Coach</h1>
             <p className="app-sub">
               Your thinking partner for clear, practical next steps.
             </p>
@@ -965,147 +1152,153 @@ export default function App() {
         </header>
 
         <main className="chat">
-        <ul className="messages" aria-live="polite">
-          {messages.map((m) => (
-            <li
-              key={m.id}
-              className={`bubble bubble--${m.role}`}
-            >
-              <span className="bubble-label">
-                {m.role === "user" ? "You" : "Meta Coach"}
-              </span>
-              <div className="bubble-text">{cleanCoachText(m.text)}</div>
-              {m.role === "user" && m.id === lastUserMessageId ? (
-                <div className="bubble-tools">
-                  <button
-                    type="button"
-                    className="bubble-edit"
-                    onClick={startEditingLastUserMessage}
-                    disabled={loading}
-                    aria-label="Edit your last message"
-                  >
-                    Edit
-                  </button>
-                </div>
-              ) : null}
-              {m.role === "model" && speechCaps.tts ? (
-                <div className="bubble-tools">
-                  <button
-                    type="button"
-                    className="bubble-speak"
-                    onClick={() => speakMessage(m.id, m.text)}
-                    aria-pressed={speakingId === m.id}
-                    aria-label={
-                      speakingId === m.id
-                        ? "Stop reading"
-                        : "Read this reply aloud"
-                    }
-                  >
-                    {speakingId === m.id ? "Stop" : "Listen"}
-                  </button>
-                </div>
-              ) : null}
-            </li>
-          ))}
-          {loading && (
-            <li className="bubble bubble--model bubble--typing">
-              <span className="bubble-label">Meta Coach</span>
-              <div className="typing" aria-hidden>
-                <span />
-                <span />
-                <span />
+          <div className="chat-scroll">
+            <ul className="messages" aria-live="polite">
+              {messages.map((m) => (
+                <li
+                  key={m.id}
+                  className={`bubble bubble--${m.role}`}
+                >
+                  <span className="bubble-label">
+                    {m.role === "user" ? "You" : "BLOOM Meta Coach"}
+                  </span>
+                  <div className="bubble-text">{cleanCoachText(m.text)}</div>
+                  {m.role === "user" && m.id === lastUserMessageId ? (
+                    <div className="bubble-tools">
+                      <button
+                        type="button"
+                        className="bubble-edit"
+                        onClick={startEditingLastUserMessage}
+                        disabled={loading}
+                        aria-label="Edit your last message"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  ) : null}
+                  {m.role === "model" && speechCaps.tts ? (
+                    <div className="bubble-tools">
+                      <button
+                        type="button"
+                        className="bubble-speak"
+                        onClick={() => speakMessage(m.id, m.text)}
+                        aria-pressed={speakingId === m.id}
+                        aria-label={
+                          speakingId === m.id
+                            ? "Stop reading"
+                            : "Read this reply aloud"
+                        }
+                      >
+                        {speakingId === m.id ? "Stop" : "Listen"}
+                      </button>
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+              {loading && (
+                <li className="bubble bubble--model bubble--typing">
+                  <span className="bubble-label">BLOOM Meta Coach</span>
+                  <div className="typing" aria-hidden>
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                </li>
+              )}
+            </ul>
+
+            <div ref={bottomRef} />
+
+            {error && (
+              <div className="banner banner--error" role="alert">
+                {error}
               </div>
-            </li>
-          )}
-          <div ref={bottomRef} />
-        </ul>
-
-        {error && (
-          <div className="banner banner--error" role="alert">
-            {error}
+            )}
+            {note && <div className="banner banner--ok">{note}</div>}
+            {!messages.some((m) => m.role === "user") && (
+              <div className="starters">
+                {starterPrompts.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    className="starter"
+                    onClick={() => setInput(p)}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        )}
-        {note && <div className="banner banner--ok">{note}</div>}
-        {!messages.some((m) => m.role === "user") && (
-          <div className="starters">
-            {starterPrompts.map((p) => (
-              <button
-                key={p}
-                type="button"
-                className="starter"
-                onClick={() => setInput(p)}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-        )}
 
-        <form
-          className="composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void send();
-          }}
-        >
-          <textarea
-            ref={composerRef}
-            className="composer-input"
-            rows={2}
-            placeholder={
-              editingMessageId
-                ? "Edit your message, then send to regenerate…"
-                : "Share what’s on your mind…"
-            }
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+          {/* Composer sits outside the scrollable area so it stays pinned */}
+          <div className="composer-wrap">
+            <form
+              className="composer"
+              onSubmit={(e) => {
                 e.preventDefault();
                 void send();
-              }
-            }}
-            disabled={
-              loading || !ready?.canChat || listening
-            }
-            aria-label="Your message"
-          />
-          {speechCaps.stt ? (
-            <button
-              type="button"
-              className={
-                listening ? "composer-mic composer-mic--on" : "composer-mic"
-              }
-              onClick={() => toggleListening()}
-              disabled={loading || !ready?.canChat}
-              aria-pressed={listening}
-              aria-label={listening ? "Stop dictation" : "Dictate with microphone"}
-              title={listening ? "Stop dictation" : "Dictate"}
+              }}
             >
-              <MicIcon />
-            </button>
-          ) : null}
-          <button
-            type="submit"
-            className="composer-send"
-            disabled={loading || !ready?.canChat}
-          >
-            {loading ? "…" : editingMessageId ? "Save" : "Send"}
-          </button>
-          {editingMessageId ? (
-            <button
-              type="button"
-              className="ghost-btn"
-              onClick={cancelEditing}
-              disabled={loading}
-            >
-              Cancel
-            </button>
-          ) : null}
-        </form>
-        {ready && !ready.canChat ?
-          <p className="composer-hint">The coach is getting things ready. Please try again shortly.</p>
-        : null}
+              <textarea
+                ref={composerRef}
+                className="composer-input"
+                rows={2}
+                placeholder={
+                  editingMessageId
+                    ? "Edit your message, then send to regenerate…"
+                    : "Share what’s on your mind…"
+                }
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void send();
+                  }
+                }}
+                disabled={
+                  loading || !ready?.canChat || listening
+                }
+                aria-label="Your message"
+              />
+              {speechCaps.stt ? (
+                <button
+                  type="button"
+                  className={
+                    listening ? "composer-mic composer-mic--on" : "composer-mic"
+                  }
+                  onClick={() => toggleListening()}
+                  disabled={loading || !ready?.canChat}
+                  aria-pressed={listening}
+                  aria-label={listening ? "Stop dictation" : "Dictate with microphone"}
+                  title={listening ? "Stop dictation" : "Dictate"}
+                >
+                  <MicIcon />
+                </button>
+              ) : null}
+              <button
+                type="submit"
+                className="composer-send"
+                disabled={loading || !ready?.canChat}
+              >
+                {loading ? "…" : editingMessageId ? "Save" : "Send"}
+              </button>
+              {editingMessageId ? (
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  onClick={cancelEditing}
+                  disabled={loading}
+                >
+                  Cancel
+                </button>
+              ) : null}
+            </form>
+            {ready && !ready.canChat ? (
+              <p className="composer-hint">The coach is getting things ready. Please try again shortly.</p>
+            ) : null}
+          </div>
         </main>
       </div>
     </div>

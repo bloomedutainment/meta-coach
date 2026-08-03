@@ -46,10 +46,14 @@ export async function getMetaCoachReply(params: {
   }
 
   const genAI = new GoogleGenerativeAI(apiKey);
-  const model = genAI.getGenerativeModel({
-    model: modelName,
-    systemInstruction: META_COACH_SYSTEM,
-  });
+  const apiVersion = process.env.GEMINI_API_VERSION?.trim() || "v1";
+  const model = genAI.getGenerativeModel(
+    {
+      model: modelName,
+      systemInstruction: META_COACH_SYSTEM,
+    },
+    { apiVersion },
+  );
 
   // Gemini chat history must start with a user turn.
   const firstUserIdx = history.findIndex((m) => m.role === "user");
