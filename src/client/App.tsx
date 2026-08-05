@@ -200,6 +200,10 @@ function cleanCoachText(text: string): string {
     .trim();
 }
 
+function formatCoachText(text: string): string {
+  return cleanCoachText(text.replace(/\[pdf\.[^\]]+\]/gi, ""));
+}
+
 function getSpeechRecognitionCtor(): (new () => any) | null {
   const w = window as unknown as {
     SpeechRecognition?: new () => any;
@@ -1175,7 +1179,9 @@ export default function App() {
                   <span className="bubble-label">
                     {m.role === "user" ? "You" : "BLOOM Meta Coach"}
                   </span>
-                  <div className="bubble-text">{cleanCoachText(m.text)}</div>
+                  <div className="bubble-text">
+                    {m.role === "model" ? formatCoachText(m.text) : cleanCoachText(m.text)}
+                  </div>
                   {m.role === "user" && m.id === lastUserMessageId ? (
                     <div className="bubble-tools">
                       <button
