@@ -312,6 +312,9 @@ export default function App() {
       return false;
     }
   });
+  const [isMobileView, setIsMobileView] = useState<boolean>(() =>
+    window.matchMedia("(max-width: 768px)").matches,
+  );
   const isResizingRef = useRef(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any | null>(null);
@@ -1003,6 +1006,13 @@ export default function App() {
     (e.target as Element).setPointerCapture?.(e.pointerId);
   }, []);
 
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(max-width: 768px)");
+    const handleChange = () => setIsMobileView(mediaQuery.matches);
+    mediaQuery.addEventListener("change", handleChange);
+    return () => mediaQuery.removeEventListener("change", handleChange);
+  }, []);
+
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((s) => !s);
   }, []);
@@ -1016,7 +1026,10 @@ export default function App() {
       <aside
         className={`sidebar ${sidebarCollapsed ? "sidebar--collapsed" : ""}`}
         aria-label="Recent chats"
-        style={{ width: sidebarCollapsed ? 48 : sidebarWidth }}
+        style={{
+          width:
+            sidebarCollapsed && isMobileView ? undefined : sidebarCollapsed ? 48 : sidebarWidth,
+        }}
       >
         <div className="sidebar-brand sidebar-brand-center">
           <div className="sidebar-brand-top">
@@ -1111,7 +1124,7 @@ export default function App() {
         aria-pressed={sidebarCollapsed}
         title={sidebarCollapsed ? "Open sidebar" : "Close sidebar"}
         style={{
-          left: sidebarCollapsed ? 8 : Math.max(12, sidebarWidth - 18),
+          left: isMobileView ? 12 : sidebarCollapsed ? 8 : Math.max(12, sidebarWidth - 18),
         }}
       >
         <svg

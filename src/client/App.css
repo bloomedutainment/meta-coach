@@ -176,6 +176,42 @@
 .sidebar-brand {
   padding: 0.35rem 0.5rem 0.65rem;
 }
+
+@media (max-width: 768px) {
+  .app-main {
+    width: 100%;
+  }
+
+  .sidebar {
+    position: absolute;
+    z-index: 100;
+    top: 0;
+    left: 0;
+    width: min(22rem, 100vw);
+    max-width: 100%;
+    height: 100%;
+    box-shadow: 0 24px 72px rgba(0, 0, 0, 0.16);
+    overflow: auto;
+  }
+
+  .sidebar--collapsed {
+    transform: translateX(-100%);
+    width: 0 !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    overflow: hidden !important;
+  }
+
+  .sidebar-toggle {
+    left: 12px !important;
+    top: 12px;
+  }
+
+  .composer-input {
+    font-size: 16px;
+  }
+}
 .sidebar-brand {
   position: sticky;
   top: 0;
