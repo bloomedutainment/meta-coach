@@ -1120,6 +1120,14 @@ export default function App() {
         </div>
         </div>
       </aside>
+      {isMobileView && !sidebarCollapsed ? (
+        <button
+          type="button"
+          className="sidebar-backdrop"
+          onClick={() => setSidebarCollapsed(true)}
+          aria-label="Close sidebar"
+        />
+      ) : null}
       {/* Fixed toggle placed outside the sidebar so it always sits above content */}
       <button
         type="button"
@@ -1147,6 +1155,7 @@ export default function App() {
         <div
           className="sidebar-resizer"
           onPointerDown={startResize}
+          style={{ left: sidebarWidth }}
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize sidebar"

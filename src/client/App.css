@@ -3,7 +3,7 @@
   flex-direction: row;
   align-items: stretch;
   min-height: 100vh;
-  height: 100vh;
+  height: 100dvh;
   width: 100vw;
   margin: 0;
   padding: 0;
@@ -41,11 +41,10 @@
 
 .sidebar {
   width: clamp(14rem, 18vw, 22rem);
-  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  max-height: 100vh;
-  height: 100vh;
+  max-height: 100dvh;
+  height: 100dvh;
   overflow: auto;
   border-right: 1px solid var(--border-default);
   background: var(--bg-raised);
@@ -65,6 +64,10 @@
   width: 6px;
   cursor: col-resize;
   background: transparent;
+  position: fixed;
+  top: 0;
+  height: 100dvh;
+  z-index: 210;
   transition: background 0.15s;
 }
 .sidebar-resizer:hover {
@@ -75,16 +78,20 @@
 .sidebar {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100dvh;
   min-width: 0;
   background: var(--bg-surface);
   border-right: 1px solid var(--border-default);
   box-sizing: border-box;
   transition: width 260ms cubic-bezier(.2,.9,.2,1), box-shadow 220ms ease;
   overflow: hidden;
-  position: relative;
+  position: fixed;
+  top: 0;
+  left: 0;
   will-change: width;
-  z-index: 20;
+  z-index: 200;
+  transform: translateX(0);
+  transition: width 260ms cubic-bezier(.2,.9,.2,1), transform 260ms cubic-bezier(.2,.9,.2,1), box-shadow 220ms ease;
 }
 
 .sidebar-inner {
@@ -104,6 +111,7 @@
 .sidebar--collapsed {
   width: 48px !important;
   box-shadow: none;
+  transform: translateX(-100%);
 }
 
 .sidebar--collapsed .sidebar-inner {
@@ -177,19 +185,22 @@
   padding: 0.35rem 0.5rem 0.65rem;
 }
 
+.sidebar-backdrop {
+  display: none;
+}
+
 @media (max-width: 768px) {
   .app-main {
-    width: 100%;
+    width: 100% !important;
+    height: 100dvh;
   }
 
   .sidebar {
-    position: absolute;
-    z-index: 100;
-    top: 0;
-    left: 0;
+    position: fixed;
+    z-index: 200;
     width: min(22rem, 100vw);
     max-width: 100%;
-    height: 100%;
+    height: 100dvh;
     box-shadow: 0 24px 72px rgba(0, 0, 0, 0.16);
     overflow: auto;
   }
@@ -206,6 +217,27 @@
   .sidebar-toggle {
     left: 12px !important;
     top: 12px;
+  }
+
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 150;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    background: rgba(0, 0, 0, 0.48);
+  }
+
+  .sidebar-resizer {
+    display: none;
+  }
+
+  input,
+  textarea,
+  select {
+    font-size: 16px;
   }
 
   .composer-input {
@@ -457,9 +489,9 @@
   }
 
   .sidebar {
-    height: 100vh;
+    height: 100dvh;
     min-height: 0;
-    max-height: 100vh;
+    max-height: 100dvh;
     border-right: 1px solid var(--border-default);
     border-bottom: none;
     overflow: hidden;
@@ -488,7 +520,7 @@ html,
 body,
 #root,
 .app {
-  height: 100vh;
+  height: 100dvh;
   margin: 0;
   overflow: hidden;
 }
@@ -501,13 +533,12 @@ body,
 }
 
 .sidebar {
-  height: 100vh;
-  flex-shrink: 0;
+  height: 100dvh;
 }
 
 .app-main {
   flex: 1;
-  height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   min-width: 0;
