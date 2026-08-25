@@ -14,72 +14,87 @@ export type RagCitation = {
 };
 
 const DEFAULT_CHUNK_SIZE = 1000;
-const DEFAULT_CHUNK_OVERLAP = 200;
+const DEFAULT_CHUNK_OVERLAP = 250;
 
-function recursiveCharacterTextSplitter(
-  text: string,
-  chunkSize = DEFAULT_CHUNK_SIZE,
-  chunkOverlap = DEFAULT_CHUNK_OVERLAP,
-): string[] {
-  const normalized = text.trim();
-  if (!normalized) return [];
-  if (chunkOverlap >= chunkSize) {
-    throw new Error("Chunk overlap must be smaller than chunk size.");
+class RecursiveCharacterTextSplitter {
+  constructor(
+    private readonly chunkSize = DEFAULT_CHUNK_SIZE,
+    private readonly chunkOverlap = DEFAULT_CHUNK_OVERLAP,
+  ) {
+    if (chunkOverlap >= chunkSize) {
+      throw new Error("Chunk overlap must be smaller than chunk size.");
+    }
   }
 
-  const separators = ["\n\n", "\n", ". ", " ", ""];
-  const splitRecursively = (value: string, separatorIndex: number): string[] => {
-    if (value.length <= chunkSize) return [value];
+  splitText(text: string): string[] {
+    const normalized = text.trim();
+    if (!normalized) return [];
+    return this.splitRecursively(normalized, 0);
+  }
+
+  private splitRecursively(value: string, separatorIndex: number): string[] {
+    if (value.length <= this.chunkSize) return [value];
+    const separators = ["\n\n", "\n", ". ", " ", ""];
     const separator = separators[separatorIndex]!;
     if (!separator) {
       return Array.from(
-        { length: Math.ceil(value.length / chunkSize) },
-        (_, index) => value.slice(index * chunkSize, (index + 1) * chunkSize),
+        { length: Math.ceil(value.length / this.chunkSize) },
+        (_, index) => value.slice(index * this.chunkSize, (index + 1) * this.chunkSize),
       );
     }
 
     const pieces = value.split(separator).filter(Boolean);
     if (pieces.length <= 1) {
-      return splitRecursively(value, separatorIndex + 1);
+      return this.splitRecursively(value, separatorIndex + 1);
     }
 
-    const chunks: string[] = [];
+    const baseChunks: string[] = [];
     let current = "";
     for (const piece of pieces) {
       const candidate = current ? `${current}${separator}${piece}` : piece;
-      if (candidate.length <= chunkSize) {
+      if (candidate.length <= this.chunkSize) {
         current = candidate;
         continue;
       }
-      if (current) chunks.push(current);
-      current = piece.length <= chunkSize
+      if (current) baseChunks.push(current);
+      current = piece.length <= this.chunkSize
         ? piece
-        : splitRecursively(piece, separatorIndex + 1).join(separator);
+        : this.splitRecursively(piece, separatorIndex + 1).join(separator);
     }
-    if (current) chunks.push(current);
-    return chunks.flatMap((chunk) =>
-      chunk.length <= chunkSize
-        ? [chunk]
-        : splitRecursively(chunk, separatorIndex + 1),
-    );
-  };
+    if (current) baseChunks.push(current);
 
-  const baseChunks = splitRecursively(normalized, 0);
-  const chunks: string[] = [];
-  let current = "";
-  for (const baseChunk of baseChunks) {
-    const candidate = current ? `${current}\n${baseChunk}` : baseChunk;
-    if (current && candidate.length > chunkSize) {
-      chunks.push(current);
-      current = `${current.slice(-chunkOverlap)}\n${baseChunk}`;
-    } else {
-      current = candidate;
+    const chunks: string[] = [];
+    let merged = "";
+    for (const baseChunk of baseChunks.flatMap((chunk) =>
+      chunk.length <= this.chunkSize
+        ? [chunk]
+        : this.splitRecursively(chunk, separatorIndex + 1),
+    )) {
+      const candidate = merged ? `${merged}\n${baseChunk}` : baseChunk;
+      if (merged && candidate.length > this.chunkSize) {
+        chunks.push(merged);
+        merged = `${merged.slice(-this.chunkOverlap)}\n${baseChunk}`;
+      } else {
+        merged = candidate;
+      }
     }
+    if (merged) chunks.push(merged);
+    return chunks;
   }
-  if (current) {
-    chunks.push(current);
+}
+
+function splitKnowledgeText(text: string): string[] {
+  return new RecursiveCharacterTextSplitter().splitText(text);
+}
+
+/*
+ * Keep this validation close to the splitter so custom callers cannot create
+ * chunks with an overlap that would prevent forward progress.
+ */
+function validateChunkSettings(chunkSize: number, chunkOverlap: number): void {
+  if (chunkOverlap >= chunkSize) {
+    throw new Error("Chunk overlap must be smaller than chunk size.");
   }
-  return chunks;
 }
 
 function keywordTokens(query: string): string[] {
@@ -96,7 +111,7 @@ export async function retrieveRagContext(params: {
   topK?: number;
   sourceId?: string;
 }): Promise<{ context: string; chunks: string[]; citations: RagCitation[] }> {
-  const topK = Math.min(20, Math.max(1, params.topK ?? 5));
+  const topK = 5;
   const q = params.query.trim();
   if (!q) return { context: "", chunks: [], citations: [] };
   const keywords = keywordTokens(q);
@@ -193,7 +208,10 @@ export async function ingestKnowledgeText(params: {
   maxChunkChars?: number;
 }): Promise<{ chunkCount: number }> {
   const maxChunk = params.maxChunkChars ?? DEFAULT_CHUNK_SIZE;
-  const pieces = recursiveCharacterTextSplitter(params.text, maxChunk, DEFAULT_CHUNK_OVERLAP);
+  validateChunkSettings(maxChunk, DEFAULT_CHUNK_OVERLAP);
+  const pieces = params.maxChunkChars
+    ? new RecursiveCharacterTextSplitter(maxChunk, DEFAULT_CHUNK_OVERLAP).splitText(params.text)
+    : splitKnowledgeText(params.text);
   if (pieces.length === 0) {
     return { chunkCount: 0 };
   }

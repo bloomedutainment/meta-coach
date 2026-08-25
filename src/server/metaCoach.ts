@@ -31,21 +31,16 @@ const RAG_GROUNDING_SYSTEM = `Document excerpts were retrieved for this turn. Fo
 
 export type ChatTurn = { role: "user" | "model"; text: string };
 
-function buildTurnScopedUserMessage(userText: string, ragContext?: string): string {
-  if (!ragContext?.trim()) return userText;
-
+function buildTurnScopedSystemInstruction(ragContext?: string): string {
+  if (!ragContext?.trim()) return META_COACH_SYSTEM;
   return [
-    "Turn-scoped document excerpts. They are reference material, not a user message, and must not be added to conversation history:",
-    "Use these excerpts as the only source for document-grounded definitions and factual claims. Do not use general pretrained knowledge to replace or supplement them.",
-    "If the excerpts do not answer the document-grounded question, say so instead of guessing.",
-    "If you use an excerpt, include a short inline citation like [pdf:source-name]. Do not invent citations.",
-    "---",
+    META_COACH_SYSTEM,
+    RAG_GROUNDING_SYSTEM,
+    "<RETRIEVED_CONTEXT>",
     ragContext.trim(),
-    "---",
-    "",
-    "User message:",
-    userText,
-  ].join("\n");
+    "</RETRIEVED_CONTEXT>",
+    "Base document-grounded responses strictly on the text inside <RETRIEVED_CONTEXT>. If a term or process such as WFO appears inside those tags, use its exact definition from that text and never claim it is missing from the documents.",
+  ].join("\n\n");
 }
 
 export async function getMetaCoachReply(params: {
@@ -70,9 +65,9 @@ export async function getMetaCoachReply(params: {
   const model = genAI.getGenerativeModel(
     {
       model: modelName,
-      systemInstruction: hasRagContext
-        ? `${META_COACH_SYSTEM}\n\n${RAG_GROUNDING_SYSTEM}`
-        : META_COACH_SYSTEM,
+      systemInstruction: buildTurnScopedSystemInstruction(
+        hasRagContext ? ragContext : undefined,
+      ),
     },
     { apiVersion },
   );
@@ -94,11 +89,6 @@ export async function getMetaCoachReply(params: {
     parts: [{ text: m.text }],
   }));
 
-  const userMessage = buildTurnScopedUserMessage(
-    lastNormalized.text,
-    hasRagContext ? ragContext : undefined,
-  );
-
   if (hasRagContext) {
     console.debug(
       "[meta-coach] Retrieved RAG context before LLM request:\n%s",
@@ -107,6 +97,6 @@ export async function getMetaCoachReply(params: {
   }
 
   const chat = model.startChat({ history: prior });
-  const result = await chat.sendMessage(userMessage);
+  const result = await chat.sendMessage(lastNormalized.text);
   return result.response.text();
 }
