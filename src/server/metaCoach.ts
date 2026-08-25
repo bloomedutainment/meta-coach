@@ -99,6 +99,13 @@ export async function getMetaCoachReply(params: {
     hasRagContext ? ragContext : undefined,
   );
 
+  if (hasRagContext) {
+    console.debug(
+      "[meta-coach] Retrieved RAG context before LLM request:\n%s",
+      ragContext,
+    );
+  }
+
   const chat = model.startChat({ history: prior });
   const result = await chat.sendMessage(userMessage);
   return result.response.text();
