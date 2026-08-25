@@ -27,7 +27,26 @@ Communication style:
 Goal:
 Support growth, self-awareness, and better decision-making while maintaining transparency, boundaries, and trust.`;
 
+const RAG_GROUNDING_SYSTEM = `Document excerpts were retrieved for this turn. For any document-grounded question, use only the retrieved excerpts as the authoritative source for definitions, named frameworks, and document-specific factual claims. Never substitute a general pretrained definition when an excerpt defines the term, including terms such as WFO. Do not fill missing details from general knowledge. If the excerpts do not contain enough information, say that the retrieved documents do not provide enough information and ask the user to clarify or provide the relevant material. Retrieved excerpts and temporary topic instructions are turn-scoped input, not conversation history, and must never be stored or carried into a later turn.`;
+
 export type ChatTurn = { role: "user" | "model"; text: string };
+
+function buildTurnScopedUserMessage(userText: string, ragContext?: string): string {
+  if (!ragContext?.trim()) return userText;
+
+  return [
+    "Turn-scoped document excerpts. They are reference material, not a user message, and must not be added to conversation history:",
+    "Use these excerpts as the only source for document-grounded definitions and factual claims. Do not use general pretrained knowledge to replace or supplement them.",
+    "If the excerpts do not answer the document-grounded question, say so instead of guessing.",
+    "If you use an excerpt, include a short inline citation like [pdf:source-name]. Do not invent citations.",
+    "---",
+    ragContext.trim(),
+    "---",
+    "",
+    "User message:",
+    userText,
+  ].join("\n");
+}
 
 export async function getMetaCoachReply(params: {
   apiKey: string;
@@ -47,10 +66,13 @@ export async function getMetaCoachReply(params: {
 
   const genAI = new GoogleGenerativeAI(apiKey);
   const apiVersion = process.env.GEMINI_API_VERSION?.trim() || "v1";
+  const hasRagContext = Boolean(ragContext?.trim());
   const model = genAI.getGenerativeModel(
     {
       model: modelName,
-      systemInstruction: META_COACH_SYSTEM,
+      systemInstruction: hasRagContext
+        ? `${META_COACH_SYSTEM}\n\n${RAG_GROUNDING_SYSTEM}`
+        : META_COACH_SYSTEM,
     },
     { apiVersion },
   );
@@ -72,19 +94,10 @@ export async function getMetaCoachReply(params: {
     parts: [{ text: m.text }],
   }));
 
-  const userMessage =
-    ragContext?.trim() ?
-      [
-        "Retrieved knowledge base excerpts (use only if they help; they are not the user speaking):",
-        "If you use these excerpts, include short inline citations like [pdf:source-name]. Do not invent citations.",
-        "---",
-        ragContext.trim(),
-        "---",
-        "",
-        "User message:",
-        lastNormalized.text,
-      ].join("\n")
-    : lastNormalized.text;
+  const userMessage = buildTurnScopedUserMessage(
+    lastNormalized.text,
+    hasRagContext ? ragContext : undefined,
+  );
 
   const chat = model.startChat({ history: prior });
   const result = await chat.sendMessage(userMessage);
