@@ -95,10 +95,10 @@ export async function retrieveRagContext(params: {
   query: string;
   topK?: number;
   sourceId?: string;
-}): Promise<{ context: string; citations: RagCitation[] }> {
+}): Promise<{ context: string; chunks: string[]; citations: RagCitation[] }> {
   const topK = Math.min(20, Math.max(1, params.topK ?? 5));
   const q = params.query.trim();
-  if (!q) return { context: "", citations: [] };
+  if (!q) return { context: "", chunks: [], citations: [] };
   const keywords = keywordTokens(q);
 
   const vector = await embedText({
@@ -176,6 +176,7 @@ export async function retrieveRagContext(params: {
     }
     return {
       context: parts.join("\n\n---\n\n"),
+      chunks: parts,
       citations,
     };
   } finally {

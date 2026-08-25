@@ -561,10 +561,7 @@ app.post("/api/chat", async (req, res) => {
   const modelName =
     process.env.GEMINI_MODEL?.trim() || "gemini-3.1-flash-lite";
   const embeddingModel = process.env.GEMINI_EMBEDDING_MODEL?.trim();
-  const ragTopK = Math.min(
-    20,
-    Math.max(1, Number(process.env.RAG_TOP_K) || 5),
-  );
+  const ragTopK = 5;
 
   let ragContext: string | undefined;
   let citations: RagCitation[] = [];
@@ -580,6 +577,10 @@ app.post("/api/chat", async (req, res) => {
       if (retrieval.context.trim()) {
         ragContext = retrieval.context;
         citations = retrieval.citations;
+        console.log(
+          "[meta-coach] Retrieved context chunks before Gemini request:",
+          retrieval.chunks,
+        );
       }
     } catch (e) {
       console.warn("[meta-coach] RAG retrieval skipped:", e);
