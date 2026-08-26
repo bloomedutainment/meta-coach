@@ -103,6 +103,13 @@ function keywordTokens(query: string): string[] {
   )];
 }
 
+function expandWfo(query: string): string {
+  return query.replace(
+    /\bWFO\b(?!\s*\(Well-Formed Outcome\))/gi,
+    "WFO (Well-Formed Outcome)",
+  );
+}
+
 export async function retrieveRagContext(params: {
   driver: Driver;
   apiKey: string;
@@ -117,7 +124,7 @@ export async function retrieveRagContext(params: {
   totalDocuments: number;
 }> {
   const topK = params.topK ?? 5;
-  const q = params.query.trim();
+  const q = expandWfo(params.query.trim());
   if (!q) return { context: "", chunks: [], citations: [], totalDocuments: 0 };
   const keywords = keywordTokens(q);
 

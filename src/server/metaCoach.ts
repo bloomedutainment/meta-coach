@@ -25,9 +25,12 @@ Communication style:
 - Use plain text formatting only. Do not use markdown bold/italics markers like ** or *.
 
 Goal:
-Support growth, self-awareness, and better decision-making while maintaining transparency, boundaries, and trust.`;
+Support growth, self-awareness, and better decision-making while maintaining transparency, boundaries, and trust.
 
-const RAG_GROUNDING_SYSTEM = `Retrieved document chunks are present for this turn. For any document-grounded question, answer directly from the text inside <RETRIEVED_CONTEXT> and use it as the authoritative source for definitions, named frameworks, and document-specific factual claims. Never substitute a general pretrained definition when an excerpt defines the term, including terms such as WFO. Do not say "I do not recognize all files" or "the documents do not contain information" when retrieved chunks are present. Do not fill missing details from general knowledge. Retrieved excerpts and temporary topic instructions are turn-scoped input, not conversation history, and must never be stored or carried into a later turn.`;
+Terminology constraint:
+- WFO strictly means Well-Formed Outcome. This definition overrides any general pretrained definition or alternate interpretation.`;
+
+const RAG_GROUNDING_SYSTEM = `Retrieved document chunks are present for this turn. For any document-grounded question, answer directly from the text inside <RETRIEVED_CONTEXT> and use it as the authoritative source for definitions, named frameworks, and document-specific factual claims. WFO strictly means Well-Formed Outcome, overriding any general pretrained definition or alternate interpretation. Never substitute a general pretrained definition when an excerpt defines the term. Do not say "I do not recognize all files" or "the documents do not contain information" when retrieved chunks are present. Do not fill missing details from general knowledge. Retrieved excerpts and temporary topic instructions are turn-scoped input, not conversation history, and must never be stored or carried into a later turn.`;
 
 export type ChatTurn = { role: "user" | "model"; text: string };
 
