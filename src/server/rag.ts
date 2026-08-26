@@ -110,10 +110,15 @@ export async function retrieveRagContext(params: {
   query: string;
   topK?: number;
   sourceId?: string;
-}): Promise<{ context: string; chunks: string[]; citations: RagCitation[] }> {
-  const topK = 5;
+}): Promise<{
+  context: string;
+  chunks: string[];
+  citations: RagCitation[];
+  totalDocuments: number;
+}> {
+  const topK = params.topK ?? 5;
   const q = params.query.trim();
-  if (!q) return { context: "", chunks: [], citations: [] };
+  if (!q) return { context: "", chunks: [], citations: [], totalDocuments: 0 };
   const keywords = keywordTokens(q);
 
   const vector = await embedText({
@@ -126,43 +131,53 @@ export async function retrieveRagContext(params: {
   const session = params.driver.session({ database: getNeo4jDatabase() });
   try {
     const metadataFilter = params.sourceId ? "AND c.sourceId = $sourceId" : "";
-    const vectorResult = await session.run(
-      `
-      CALL db.index.vector.queryNodes('${VECTOR_INDEX}', $topK, $vector)
-      YIELD node AS c, score
-      WHERE true ${metadataFilter}
-      RETURN c.text AS text, c.sourceId AS sourceId, score AS score
-      `,
-      {
-        topK: neo4j.int(topK * 2),
-        vector,
-        ...(params.sourceId ? { sourceId: params.sourceId } : {}),
-      },
-    );
-    const keywordResult = keywords.length === 0
-      ? { records: [] }
-      : await session.run(
+    const searchParams = {
+      topK: neo4j.int(topK * 2),
+      vector,
+      keywords,
+      ...(params.sourceId ? { sourceId: params.sourceId } : {}),
+    };
+    const runSearch = async (filter: string) => {
+      const vectorResult = await session.run(
         `
-        MATCH (c:KnowledgeChunk)
-        WHERE any(keyword IN $keywords WHERE toLower(c.text) CONTAINS keyword)
-          ${metadataFilter}
-        WITH c,
-             reduce(matches = 0, keyword IN $keywords |
-               matches + CASE WHEN toLower(c.text) CONTAINS keyword THEN 1 ELSE 0 END
-             ) AS keywordScore
-        RETURN c.text AS text, c.sourceId AS sourceId, keywordScore AS score
-        ORDER BY keywordScore DESC
-        LIMIT $topK
+        CALL db.index.vector.queryNodes('${VECTOR_INDEX}', $topK, $vector)
+        YIELD node AS c, score
+        WHERE true ${filter}
+        RETURN c.text AS text, c.sourceId AS sourceId, score AS score
         `,
-        {
-          keywords,
-          topK: neo4j.int(topK * 2),
-          ...(params.sourceId ? { sourceId: params.sourceId } : {}),
-        },
+        searchParams,
       );
+      const keywordResult = keywords.length === 0
+        ? { records: [] }
+        : await session.run(
+          `
+          MATCH (c:KnowledgeChunk)
+          WHERE any(keyword IN $keywords WHERE toLower(c.text) CONTAINS keyword)
+            ${filter}
+          WITH c,
+               reduce(matches = 0, keyword IN $keywords |
+                 matches + CASE WHEN toLower(c.text) CONTAINS keyword THEN 1 ELSE 0 END
+               ) AS keywordScore
+          RETURN c.text AS text, c.sourceId AS sourceId, keywordScore AS score
+          ORDER BY keywordScore DESC
+          LIMIT $topK
+          `,
+          searchParams,
+        );
+      return [...vectorResult.records, ...keywordResult.records];
+    };
+
+    let records = await runSearch(metadataFilter);
+    if (records.length === 0 && metadataFilter) {
+      records = await runSearch("");
+    }
+    const totalDocumentsResult = await session.run(
+      "MATCH (c:KnowledgeChunk) RETURN count(c) AS count",
+    );
+    const totalDocuments = Number(totalDocumentsResult.records[0]?.get("count") ?? 0);
 
     const candidates = new Map<string, { sourceId: string; score: number }>();
-    for (const row of [...vectorResult.records, ...keywordResult.records]) {
+    for (const row of records) {
       const text = row.get("text");
       if (typeof text !== "string" || !text.trim()) continue;
       const sourceId = row.get("sourceId");
@@ -193,6 +208,7 @@ export async function retrieveRagContext(params: {
       context: parts.join("\n\n---\n\n"),
       chunks: parts,
       citations,
+      totalDocuments,
     };
   } finally {
     await session.close();

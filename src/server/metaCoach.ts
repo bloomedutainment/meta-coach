@@ -27,7 +27,7 @@ Communication style:
 Goal:
 Support growth, self-awareness, and better decision-making while maintaining transparency, boundaries, and trust.`;
 
-const RAG_GROUNDING_SYSTEM = `Document excerpts were retrieved for this turn. For any document-grounded question, use only the retrieved excerpts as the authoritative source for definitions, named frameworks, and document-specific factual claims. Never substitute a general pretrained definition when an excerpt defines the term, including terms such as WFO. Do not fill missing details from general knowledge. If the excerpts do not contain enough information, say that the retrieved documents do not provide enough information and ask the user to clarify or provide the relevant material. Retrieved excerpts and temporary topic instructions are turn-scoped input, not conversation history, and must never be stored or carried into a later turn.`;
+const RAG_GROUNDING_SYSTEM = `Retrieved document chunks are present for this turn. For any document-grounded question, answer directly from the text inside <RETRIEVED_CONTEXT> and use it as the authoritative source for definitions, named frameworks, and document-specific factual claims. Never substitute a general pretrained definition when an excerpt defines the term, including terms such as WFO. Do not say "I do not recognize all files" or "the documents do not contain information" when retrieved chunks are present. Do not fill missing details from general knowledge. Retrieved excerpts and temporary topic instructions are turn-scoped input, not conversation history, and must never be stored or carried into a later turn.`;
 
 export type ChatTurn = { role: "user" | "model"; text: string };
 

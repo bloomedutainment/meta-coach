@@ -574,6 +574,9 @@ app.post("/api/chat", async (req, res) => {
         query: last.text,
         topK: ragTopK,
       });
+      console.log("Total documents found in DB:", retrieval.totalDocuments);
+      console.log("Query sent to Vector DB:", last.text);
+      console.log("Retrieved chunk count:", retrieval.chunks.length);
       if (retrieval.context.trim()) {
         ragContext = retrieval.context;
         citations = retrieval.citations;
