@@ -985,7 +985,8 @@ export default function App() {
       if (!isResizingRef.current) return;
       const clientX = e.clientX;
       const min = 200;
-      const max = 520;
+      // Never let the sidebar take more than half the window, so the chat stays usable.
+      const max = Math.max(min, Math.min(520, window.innerWidth * 0.5));
       const newWidth = Math.min(max, Math.max(min, clientX));
       setSidebarWidth(newWidth);
     }
@@ -1026,13 +1027,15 @@ export default function App() {
   }
 
   return (
-    <div className="app app-shell">
+    <div
+      className={`app app-shell ${sidebarCollapsed ? "app-shell--collapsed" : ""}`}
+    >
       <aside
         className={`sidebar ${sidebarCollapsed ? "sidebar--collapsed" : ""}`}
         aria-label="Recent chats"
         style={{
-          width:
-            sidebarCollapsed && isMobileView ? undefined : sidebarCollapsed ? 48 : sidebarWidth,
+          // Phones use the CSS drawer width; only tablet/desktop use the resizable width.
+          width: sidebarCollapsed || isMobileView ? undefined : sidebarWidth,
         }}
       >
         <div className="sidebar-brand sidebar-brand-center">
