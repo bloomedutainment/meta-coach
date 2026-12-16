@@ -85,9 +85,10 @@
   box-sizing: border-box;
   transition: width 260ms cubic-bezier(.2,.9,.2,1), box-shadow 220ms ease;
   overflow: hidden;
-  position: fixed;
-  top: 0;
-  left: 0;
+  /* In the page flow on tablet/desktop so the chat sits beside it, not under it.
+     Phones switch back to a fixed slide-over drawer (see max-width: 768px). */
+  position: relative;
+  flex: none;
   will-change: width;
   z-index: 200;
   transform: translateX(0);
@@ -109,7 +110,8 @@
 }
 
 .sidebar--collapsed {
-  width: 48px !important;
+  width: 0 !important;
+  border: none;
   box-shadow: none;
   transform: translateX(-100%);
 }
@@ -141,9 +143,9 @@
 }
 
 /* When the sidebar is collapsed, add extra left padding to the main area
-   so the toggle (which overlaps the edge) doesn't obscure content. */
-.sidebar--collapsed + .app-main {
-  padding-left: calc(1rem + 18px);
+   so the floating toggle button doesn't cover the header. */
+.app-shell--collapsed .app-main {
+  padding-left: 4rem;
 }
 
 .chev {
@@ -197,6 +199,8 @@
 
   .sidebar {
     position: fixed;
+    top: 0;
+    left: 0;
     z-index: 200;
     width: min(22rem, 100vw);
     max-width: 100%;
@@ -1082,8 +1086,8 @@ body,
   height: 100%;
   min-width: 0;
   min-height: 0;
-  width: 100vw !important;
-  max-width: none !important;
+  width: auto;
+  max-width: none;
   margin: 0 !important;
   padding-left: 1rem;
   padding-right: 1rem;
@@ -1172,10 +1176,15 @@ body,
 
   .app-main {
     height: 100dvh;
-    width: 100vw !important;
+    width: 100% !important;
     max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
+  }
+
+  /* Leave room for the floating menu button in the top-left corner. */
+  .app-header {
+    padding-left: 3.75rem;
   }
 
   .chat {
